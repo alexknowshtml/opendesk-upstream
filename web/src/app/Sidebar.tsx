@@ -841,7 +841,7 @@ export function WorkspaceSwitcher() {
             <MenuSeparator />
           </>
         )}
-        {!grouped && <MenuLabel>{t("workspaces.title")}</MenuLabel>}
+        <MenuLabel>{t("workspaces.title")}</MenuLabel>
         {groups.map(({ account, items }, gi) => (
           <M.Group key={account.user.id}>
             {grouped && (
