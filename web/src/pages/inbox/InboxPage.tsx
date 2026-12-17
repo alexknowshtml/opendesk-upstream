@@ -530,7 +530,7 @@ export default function InboxPage() {
               <TeamTabs
                 tab={tab}
                 counts={teamCounts}
-                onTab={(next) => go(params.ticketId, { ...search, tab: next === "unassigned" ? undefined : next }, true)}
+                onTab={(next) => go(params.ticketId, { ...search, tab: next }, true)}
               />
             ) : folder ? (
               <InboxSwitcher mailbox={search.mailbox} onPick={(mailbox) => setSearch({ ...search, mailbox })} />
