@@ -154,6 +154,24 @@ func TestValidationCategory(t *testing.T) {
 	if err := ad.checkCategory(false); err != nil {
 		t.Errorf("no category reported: %v", err)
 	}
+	// Devices send the category as a little-endian integer in a byte string (a TestFlight
+	// build sent 02 00 00 00), and some as decimal text.
+	for _, c := range []struct {
+		raw  any
+		want bool
+	}{
+		{[]byte{0x02, 0x00, 0x00, 0x00}, true}, {[]byte{0x04, 0x00, 0x00, 0x00}, true},
+		{[]byte{0x03, 0x00, 0x00, 0x00}, false}, {[]byte{0x05, 0x00, 0x00, 0x00}, false},
+		{[]byte{0x00, 0x00, 0x00, 0x04}, false}, {[]byte{0x02}, true}, {[]byte{0x04}, true},
+		{[]byte{0x04, 0, 0, 0, 0, 0, 0, 0}, true}, {"4", true}, {"2", true}, {"3", false},
+		{"10", false}, {"x", false}, {[]byte{}, false}, {make([]byte, 9), false},
+		{true, false}, {int64(-4), false},
+	} {
+		ad.extensions[extValidationCategory] = c.raw
+		if got := ad.checkCategory(false) == nil; got != c.want {
+			t.Errorf("category %#v accepted = %v, want %v", c.raw, got, c.want)
+		}
+	}
 }
 
 // synthetic builds a production attestation under a throwaway CA, so the production
