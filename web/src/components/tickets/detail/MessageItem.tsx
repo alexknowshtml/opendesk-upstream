@@ -619,7 +619,7 @@ export const MessageItem = memo(function MessageItem({
             The addresses (shrink-[999]) give way before the author's name does. */}
         <div className="flex min-w-0 flex-1 items-baseline gap-2 overflow-hidden">
           {/* A note's name shares the row with the lock alone, so it may take the room. */}
-          <span className={cn("min-w-[2.5rem] truncate text-[13px] font-medium", !note && "max-w-[50%]")} data-author data-ph-mask={m.author.contact ? true : undefined}>
+          <span className={cn("min-w-[2.5rem] truncate text-[13px] font-medium @sm:min-w-0", !note && "max-w-[50%]")} data-author data-ph-mask={m.author.contact ? true : undefined}>
             {name}
           </span>
           <AiAuthorLabel m={m} />
