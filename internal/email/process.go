@@ -153,7 +153,8 @@ func (s *service) processInbound(ctx context.Context, wid, inboundID uuid.UUID) 
 		return s.markInbound(ctx, wid, inboundID, "ignored", "loop")
 	}
 	// The DMARC verdict a trusted receiving server reported. It is read before the sender,
-	// since only a group's copy that passed authentication can name its writer.
+	// since only a group's copy that passed authentication can name its writer. A chain
+	// verified here (forwardedVerified, below) does not name one.
 	trusted := s.trustedAuthserv(m, via)
 	verdict := dmarcVerdict(raw, trusted)
 	sender, senderName := pm.sender()
@@ -184,6 +185,9 @@ func (s *service) processInbound(ctx context.Context, wid, inboundID uuid.UUID) 
 	// ticket. A failure the receiving server took no action on, as the From domain's own
 	// policy asks (p=none), is unverified and not held, unless the mail claims one of the
 	// workspace's own addresses or domains.
+	if verdict == authFail && s.forwardedVerified(ctx, raw, trusted) {
+		verdict = authPass
+	}
 	unverified := verdict == authFail
 	held := unverified && (internal || claimsOwnDomain(own, sender) || !dmarcNoAction(raw, trusted))
 	// A website contact form the mailbox trusts, whose mail passed sender authentication,
