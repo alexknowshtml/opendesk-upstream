@@ -84,7 +84,7 @@ func EditNote(ctx context.Context, tx pgx.Tx, d *deps.Deps, p *auth.Principal, t
 		return domain.Message{}, httpx.Validation("only internal notes can be edited")
 	}
 	// A member edits their own notes; an API key edits the notes it wrote, so a job can fix
-	// or reformat what it posted (Indy Hall, Dec 15 2026).
+	// or reformat what it posted.
 	byMember := target.authorType == "user" && target.authorID != nil && p.Kind == auth.KindUser && *target.authorID == p.UserID
 	byKey := target.authorType == "api" && target.apiKeyID != nil && p.Kind == auth.KindAPIKey && *target.apiKeyID == p.APIKeyID
 	if !byMember && !byKey {
