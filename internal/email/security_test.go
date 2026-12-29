@@ -164,7 +164,7 @@ func TestReplyToIsNotIdentity(t *testing.T) {
 		t.Fatalf("reply to a subdomain's Reply-To went to %v", got)
 	}
 	rcpts = nil
-	if err := w.s.sendTicketEmail(w.ctx, jobsSendTicketEmail(w.wid, sub.TicketID, "Got it", "<p>Got it</p>")); err != nil {
+	if err := w.s.sendTicketEmail(w.ctx, jobsSendTicketEmail(w.wid, sub.TicketID, "Got it", "<p>Got it</p>"), sendOnce{}); err != nil {
 		t.Fatal(err)
 	}
 	if len(rcpts) != 1 || rcpts[0] != john {

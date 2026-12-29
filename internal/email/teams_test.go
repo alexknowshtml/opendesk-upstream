@@ -311,7 +311,7 @@ func TestOutboundAddressNameAndSignature(t *testing.T) {
 	}
 
 	// Without an author (auto-replies, CSAT) the agent and its words drop out.
-	if err := w.s.sendTicketEmail(w.ctx, jobsSendTicketEmail(w.wid, tk.ID, "", "<p>Thanks</p>")); err != nil {
+	if err := w.s.sendTicketEmail(w.ctx, jobsSendTicketEmail(w.wid, tk.ID, "", "<p>Thanks</p>"), sendOnce{}); err != nil {
 		t.Fatal(err)
 	}
 	env, err = enmime.ReadEnvelope(bytes.NewReader(sent[1]))

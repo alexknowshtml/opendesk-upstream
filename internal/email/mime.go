@@ -39,6 +39,9 @@ type outMessage struct {
 	Loop string
 	// GmailThread is the Gmail thread the message joins (providerThread), not a header.
 	GmailThread string
+	// once is what keeps a retry from sending the message twice, where the provider can tell
+	// (Resend's API, resendapi.go).
+	once sendOnce
 	// sent is where deliver's message lives at the provider, when it can tell.
 	sent *providerRef
 }

@@ -159,8 +159,12 @@ func DeleteMessage(ctx context.Context, tx pgx.Tx, d *deps.Deps, p *auth.Princip
 		return err
 	}
 	if target.delivery == "pending" {
-		if _, err := tx.Exec(ctx, `UPDATE messages SET delivery_status = 'failed', delivery_error = $4
-			WHERE workspace_id = $1 AND ticket_id = $2 AND id = $3 AND delivery_status = 'pending'`, p.WorkspaceID, tid, mid, domain.DeletedBeforeSent); err != nil {
+		// One already handed to Resend, which has not confirmed it, may have gone out.
+		if _, err := tx.Exec(ctx, `UPDATE messages SET
+			delivery_status = CASE WHEN delivery_meta ? 'resend' THEN 'sent' ELSE 'failed' END,
+			delivery_error = CASE WHEN delivery_meta ? 'resend' THEN $5 ELSE $4 END,
+			delivery_meta = CASE WHEN delivery_meta ? 'resend' THEN (delivery_meta - 'resend') || '{"unconfirmed": true}'::jsonb ELSE delivery_meta END
+			WHERE workspace_id = $1 AND ticket_id = $2 AND id = $3 AND delivery_status = 'pending'`, p.WorkspaceID, tid, mid, domain.DeletedBeforeSent, domain.Unconfirmed); err != nil {
 			return err
 		}
 	}

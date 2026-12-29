@@ -143,7 +143,7 @@ type Message = {
   body_html: string; body_text: string; has_quoted: boolean /* an original to open: an inbound email's full text, or the copy of an email we sent as it went out */; subject: string;
   from_email: string; from_name: string; to: string[]; cc: string[]; bcc: string[];
   attachments: Attachment[]; delivery_status: "none" | "pending" | "sent" | "failed" | "bounced"; delivery_error: string;
-  delivery_meta?: Record<string, unknown>; // what the provider reported (contracts/whatsapp.md "Delivery receipts and send outcomes"): a WhatsApp message carries provider_status ("sent" | "delivered" | "read" | "failed"), provider_error, provider_error_code (a number) and the approved template it went out with under whatsapp_template; delivery_status stays "sent" once delivered or read. Email, and every other channel, leaves this out
+  delivery_meta?: Record<string, unknown>; // what the provider reported (contracts/whatsapp.md "Delivery receipts and send outcomes"): a WhatsApp message carries provider_status ("sent" | "delivered" | "read" | "failed"), provider_error, provider_error_code (a number) and the approved template it went out with under whatsapp_template; delivery_status stays "sent" once delivered or read. An email leaves it out, except one through Resend's API ("Sending through Resend's API"): resend {tried_at} while Resend has not confirmed it, and unconfirmed: true once it is recorded as sent without that. Every other channel leaves it out
   ai: boolean; // a reply from the widget AI agent (contracts/agent.md)
   ai_action: AIAction | null; // an action the agent asks the visitor to confirm (contracts/agent.md "Visitor actions"); public
   ai_rating: "up" | "down" | null; // the visitor's rating of an agent reply (contracts/agent.md "Ratings")
@@ -1883,6 +1883,19 @@ at (`mailbox_id`).
 - **Duplicates.** A message is the same one again only when its `Message-ID` and a hash of its
   content (`From`, `Date`, `Subject`, body) match; a different message reusing a `Message-ID` is
   still received (without that id for threading).
+- **Sending through Resend's API.** With `MAILBOX_RESEND_API` on (default off), a mailbox with
+  `outbound_kind: "smtp"` and the server `smtp.resend.com` sends through Resend's HTTP API, with its
+  SMTP password as the API key. The `Message-ID` is Resend's. Redirects are not followed. Every try
+  for one email carries one idempotency key, and before the first, `delivery_meta.resend.tried_at` is
+  set. A refusal that took nothing (4xx, `429`, no connection) clears it, and is `failed` like any
+  other (`429` and no connection only once the attempts are used). While Resend may have the email
+  (no answer, `5xx`, `409`) the reply stays `pending` and is tried again, past its attempts too, for
+  up to 23 hours after the first try (Resend keeps a key for 24). When that ends without an answer,
+  the email changed in between (`409 invalid_idempotent_request`), or it can no longer be tried, it
+  is `sent` with `delivery_meta.unconfirmed: true` and a `delivery_error` that says it may have been
+  sent; it is never `failed`, raises no `reply_not_delivered`, and the app shows **Not confirmed**.
+  Deleting such a waiting reply records the same. An email no message stores (an auto-reply, a
+  survey) uses its job's key and is not tried again 23 hours after its first failed attempt.
 - **Automatic replies.** Mail that is automatic, bulk or list mail (not the mailbox's own group),
   asks for no automatic answers (`X-Auto-Response-Suppress`), carries someone's `X-Loop`, has a null
   sender, comes from a no-reply address or a workspace address, or failed sender checks gets no

@@ -138,6 +138,8 @@ Replies to customers go out **through the customer's own mailbox**: SMTP, Gmail 
 
 Failed sends are retried, up to 8 attempts, and the message shows its delivery status in the ticket. When Gmail refuses a send for its rate limit and says when to try again, the reply waits until a minute after that time, six hours at most at once, without using an attempt. A reply written more than a day ago no longer waits and uses its attempts as before.
 
+Mailboxes set up with Resend's SMTP server can send through Resend's API instead, with `MAILBOX_RESEND_API=true`. It keeps replies in the customer's conversation. See [Sending through Resend](/self-hosting/configuration/#sending-through-resend).
+
 The `system` outbound option sends replies through platform email instead, from `MAIL_FROM` with the mailbox's name. Use it only when a mailbox cannot send for itself. `MAILBOX_SYSTEM_SEND=false` turns it off, as on opendesk Cloud: mailboxes then send through SMTP (their mail server or a sending service), Google or Microsoft, and one already on `system` sends nothing until it connects one. See [Sending through opendesk](/self-hosting/configuration/#sending-through-opendesk).
 
 ## Platform email

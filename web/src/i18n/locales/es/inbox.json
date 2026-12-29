@@ -777,6 +777,7 @@
     "refused": "El servidor de correo rechazó este mensaje",
     "bounced": "Rebotado",
     "notDelivered": "No entregado",
+    "unconfirmed": "Sin confirmar",
     "loadingOriginal": "Cargando el original",
     "originalMissing": "El mensaje original no está disponible.",
     "showOriginal": "Mostrar el original",

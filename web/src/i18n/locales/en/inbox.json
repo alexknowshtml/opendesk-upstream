@@ -812,6 +812,7 @@
     "refused": "The mail server refused this message",
     "bounced": "Bounced",
     "notDelivered": "Not delivered",
+    "unconfirmed": "Not confirmed",
     "loadingOriginal": "Loading the original",
     "originalMissing": "The original message isn't available.",
     "showOriginal": "Show original",

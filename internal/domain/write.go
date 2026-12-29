@@ -716,6 +716,11 @@ func PublishMessageUpdated(ctx context.Context, tx pgx.Tx, wid, messageID uuid.U
 // out and is recorded as sent.
 const DeletedBeforeSent = "Deleted before it was sent."
 
+// Unconfirmed is the delivery error of an email Resend may have taken without saying so
+// (contracts/api.md "Email"): it is recorded as sent, with delivery_meta.unconfirmed, and never
+// as failed, which would ask for it to be written again.
+const Unconfirmed = "Resend did not confirm this email, so it may have been sent. Check your Resend account before you send it again."
+
 // MessageUpdatedEvent is message.updated for the team: a deleted message as its marker
 // (Tombstone), never what it said.
 func MessageUpdatedEvent(wid uuid.UUID, msg Message) events.Event {

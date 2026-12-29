@@ -7,7 +7,17 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptrace"
+	"net/mail"
 	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/useopendesk/opendesk/internal/db"
+	"github.com/useopendesk/opendesk/internal/domain"
+	"github.com/useopendesk/opendesk/internal/jobs"
 )
 
 // resendSMTPHost is Resend's SMTP server. A mailbox set up with it sends through Resend's
@@ -16,6 +26,14 @@ import (
 // conversation. The API keeps both. The SMTP password is a Resend API key, so the mailbox
 // needs no new setting.
 const resendSMTPHost = "smtp.resend.com"
+
+// resendKeyLife is how long after its first try an email may be handed to Resend again.
+// Resend answers a repeated idempotency key with the email it already took for 24 hours;
+// the hour between covers a slow request and clocks that differ.
+const resendKeyLife = 23 * time.Hour
+
+// resendRecheck is how long a reply Resend did not confirm waits once its attempts are used.
+const resendRecheck = 30 * time.Minute
 
 func (s *service) usesResendAPI(m *mailboxRow) bool {
 	return s.resendAPI && m.OutboundKind == OutboundSMTP && strings.EqualFold(strings.TrimSpace(m.Config.SMTPHost), resendSMTPHost)
@@ -41,13 +59,27 @@ type resendEmail struct {
 	Attachments []resendAttachment `json:"attachments,omitempty"`
 }
 
+// resendAddress writes an address with its name for a JSON field: the name as it is, not
+// encoded as a mail header, and quoted when it has a character that means something in an
+// address list.
+func resendAddress(a mail.Address) string {
+	name, addr := strings.TrimSpace(headerSafe(a.Name)), headerSafe(a.Address)
+	if name == "" {
+		return addr
+	}
+	if strings.ContainsAny(name, `()<>[]:;@\,."`) {
+		name = `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(name) + `"`
+	}
+	return name + " <" + addr + ">"
+}
+
 // resendPayload maps out to Resend's send request. Message-ID stays Resend's: its SMTP
 // relay replaces ours too, so this keeps what recipients already see.
 func resendPayload(out *outMessage) resendEmail {
-	p := resendEmail{From: fmtAddress(out.From), To: out.To, Cc: out.Cc, Bcc: out.Bcc,
+	p := resendEmail{From: resendAddress(out.From), To: out.To, Cc: out.Cc, Bcc: out.Bcc,
 		Subject: headerSafe(out.Subject), HTML: out.HTML, Text: out.Text, Headers: map[string]string{}}
 	if out.ReplyTo != nil {
-		p.ReplyTo = []string{fmtAddress(*out.ReplyTo)}
+		p.ReplyTo = []string{resendAddress(*out.ReplyTo)}
 	}
 	if v := headerSafe(out.InReplyTo); v != "" {
 		p.Headers["In-Reply-To"] = v
@@ -77,39 +109,156 @@ func resendPayload(out *outMessage) resendEmail {
 	return p
 }
 
-// sendResend submits out through Resend's API with the mailbox's API key. The message's
-// own Message-ID is the idempotency key, so a retried job never sends twice.
-func (s *service) sendResend(ctx context.Context, key string, out *outMessage) error {
+// sendOnce identifies one email across the attempts to hand it over: a reply by its message,
+// whose delivery_meta notes a try Resend has not answered, or an email no message stores by
+// its job, whose first failed attempt says since when it has been tried.
+type sendOnce struct {
+	message uuid.UUID
+	key     string
+	since   time.Time
+}
+
+func onceForMessage(mid uuid.UUID) sendOnce { return sendOnce{message: mid, key: "m_" + mid.String()} }
+
+// onceForJob is a ticket email's: the ticket keeps job numbers of two instances apart.
+func onceForJob(a jobs.SendTicketEmailArgs, job int64, firstFailed time.Time) sendOnce {
+	return sendOnce{key: "a_" + a.TicketID.String() + "_" + itoa(job), since: firstFailed}
+}
+
+// resendOutcome is what a request to Resend says about the email.
+type resendOutcome int
+
+const (
+	resendAccepted resendOutcome = iota // Resend has it
+	resendRefused                       // this request sent nothing
+	resendUnclear                       // Resend may have it
+)
+
+// sendResend submits out through Resend's API with the mailbox's API key. Every attempt for
+// one email carries the same idempotency key, so a retry while Resend remembers the key never
+// sends twice; an email whose earlier try was not answered is not handed over after that.
+func (s *service) sendResend(ctx context.Context, m *mailboxRow, key string, out *outMessage) error {
 	body, err := json.Marshal(resendPayload(out))
 	if err != nil {
 		return permanent("The message could not be encoded.")
 	}
+	since, earlier, err := s.beginResend(ctx, m.WorkspaceID, out.once)
+	if err != nil {
+		return err
+	}
+	if earlier && time.Since(since) > resendKeyLife {
+		return permanent(domain.Unconfirmed)
+	}
+	outcome, err := s.postResend(ctx, key, out.once.key, body)
+	switch {
+	case outcome == resendAccepted:
+		return nil
+	case outcome == resendRefused && !earlier:
+		if cerr := s.clearResend(ctx, m.WorkspaceID, out.once); cerr != nil {
+			return cerr
+		}
+	case !isPermanent(err):
+		// This try, or one before it, may have reached Resend.
+		err = &sendError{msg: err.Error(), unclear: true}
+	}
+	return err
+}
+
+// postResend makes one request and reads its answer. The message goes to Resend's own
+// address only: a redirect is not followed.
+func (s *service) postResend(ctx context.Context, apiKey, idempotencyKey string, body []byte) (resendOutcome, error) {
+	connected := false
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { connected = true }})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.resendBase+"/emails", bytes.NewReader(body))
 	if err != nil {
-		return permanent("The message could not be sent.")
+		return resendRefused, permanent("The message could not be sent.")
 	}
-	req.Header.Set("Authorization", "Bearer "+key)
+	req.Header.Set("Authorization", "Bearer "+apiKey)
 	req.Header.Set("Content-Type", "application/json")
-	if out.MessageID != "" {
-		req.Header.Set("Idempotency-Key", strings.Trim(out.MessageID, "<>"))
+	if idempotencyKey != "" {
+		req.Header.Set("Idempotency-Key", idempotencyKey)
 	}
-	resp, err := s.http.Do(req)
+	client := *s.http
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := client.Do(req)
 	if err != nil {
-		return transient("Resend did not answer.")
+		if !connected {
+			return resendRefused, transient("Resend could not be reached.")
+		}
+		return resendUnclear, transient("Resend did not answer.")
 	}
 	defer resp.Body.Close()
 	var ans struct {
 		ID      string `json:"id"`
+		Name    string `json:"name"`
 		Message string `json:"message"`
 	}
 	_ = json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(&ans)
-	switch {
-	case resp.StatusCode >= 200 && resp.StatusCode < 300:
-		s.log.Info("sent through Resend API", "resend_id", ans.ID)
-		return nil
-	case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
-		return transient("Resend is busy: " + headerSafe(ans.Message))
+	said := truncate(headerSafe(ans.Message), 300)
+	switch code := resp.StatusCode; {
+	case code >= 200 && code < 300:
+		s.log.Info("sent through Resend API", "resend_id", truncate(headerSafe(ans.ID), 100))
+		return resendAccepted, nil
+	case code >= 300 && code < 400:
+		return resendRefused, transient("Resend answered with a redirect, which is not followed.")
+	case code == http.StatusConflict && ans.Name == "invalid_idempotent_request":
+		// Resend had this email from an earlier try, before something in it changed (a newer
+		// message to thread with, an edited signature).
+		return resendUnclear, permanent(domain.Unconfirmed)
+	case code == http.StatusConflict || code == http.StatusRequestTimeout || code >= 500:
+		return resendUnclear, transient("Resend did not confirm the message: " + said)
+	case code == http.StatusTooManyRequests:
+		return resendRefused, transient("Resend is busy: " + said)
 	default:
-		return permanent("Resend refused the message: " + headerSafe(ans.Message))
+		return resendRefused, permanent("Resend refused the message: " + said)
 	}
+}
+
+// beginResend notes on the message that it is being handed to Resend, before it is, so an
+// attempt that ends without an answer is known to the next one. earlier says one already did,
+// first at since.
+func (s *service) beginResend(ctx context.Context, wid uuid.UUID, o sendOnce) (since time.Time, earlier bool, err error) {
+	if o.message == uuid.Nil {
+		return o.since, !o.since.IsZero(), nil
+	}
+	err = s.d.DB.Tx(ctx, func(tx pgx.Tx) error {
+		var noted *time.Time
+		if err := tx.QueryRow(ctx, `SELECT (delivery_meta->'resend'->>'tried_at')::timestamptz FROM messages
+			WHERE workspace_id = $1 AND id = $2 FOR UPDATE`, wid, o.message).Scan(&noted); err != nil {
+			return err
+		}
+		if noted != nil {
+			since, earlier = *noted, true
+			return nil
+		}
+		_, err := tx.Exec(ctx, `UPDATE messages SET delivery_meta = delivery_meta || jsonb_build_object('resend', jsonb_build_object('tried_at', now()))
+			WHERE workspace_id = $1 AND id = $2`, wid, o.message)
+		return err
+	})
+	if db.IsNotFound(err) {
+		return since, false, errNotSendable
+	}
+	return since, earlier, err
+}
+
+// clearResend takes the note back: Resend answered, and has nothing of the message.
+func (s *service) clearResend(ctx context.Context, wid uuid.UUID, o sendOnce) error {
+	if o.message == uuid.Nil {
+		return nil
+	}
+	_, err := s.d.DB.Pool.Exec(ctx, `UPDATE messages SET delivery_meta = delivery_meta - 'resend' WHERE workspace_id = $1 AND id = $2`, wid, o.message)
+	return err
+}
+
+// awaitsResend reports a message handed to Resend whose outcome is not known.
+func (s *service) awaitsResend(ctx context.Context, wid, mid uuid.UUID) (bool, error) {
+	if mid == uuid.Nil {
+		return false, nil
+	}
+	var awaits bool
+	err := s.d.DB.Pool.QueryRow(ctx, `SELECT delivery_meta ? 'resend' FROM messages WHERE workspace_id = $1 AND id = $2`, wid, mid).Scan(&awaits)
+	if db.IsNotFound(err) {
+		return false, nil
+	}
+	return awaits, err
 }

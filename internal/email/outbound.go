@@ -62,7 +62,11 @@ func (w *sendTicketEmailWorker) Work(ctx context.Context, job *river.Job[jobs.Se
 	if err := w.s.notSuspended(ctx, job.Args.WorkspaceID); err != nil {
 		return err
 	}
-	err := w.s.sendTicketEmail(ctx, job.Args)
+	var firstFailed time.Time
+	if len(job.Errors) > 0 {
+		firstFailed = job.Errors[0].At
+	}
+	err := w.s.sendTicketEmail(ctx, job.Args, onceForJob(job.Args, job.ID, firstFailed))
 	var se *sendError
 	if errors.As(err, &se) && se.permanent {
 		w.s.log.Warn("ticket email not sent", "workspace_id", job.Args.WorkspaceID, "ticket_id", job.Args.TicketID, "reason", se.msg)
@@ -296,13 +300,14 @@ func (s *service) subjectTagNeeded(m *mailboxRow, inReplyTo string, stored bool)
 
 // recordsMessageID reports a mailbox whose email reaches the customer with a Message-ID
 // we record: SMTP sends ours as written (the mailbox's own server, unless its relay replaces
-// it, or the platform's unless that is Amazon SES, which replaces it), and Gmail, for a stored
+// it, or Resend's API sends for it, or the platform's unless that is Amazon SES, which
+// replaces it), and Gmail, for a stored
 // message, when the grant reads the sent message back for the id Gmail gave it. Microsoft
 // Graph stamps an id of its own and does not return it.
 func (s *service) recordsMessageID(m *mailboxRow, stored bool) bool {
 	switch m.OutboundKind {
 	case OutboundSMTP:
-		return !replacesMessageID(m.Config.SMTPHost)
+		return !replacesMessageID(m.Config.SMTPHost) && !s.usesResendAPI(m)
 	case OutboundSystem:
 		return s.d.Cfg.MailDriver != "ses"
 	case KindGoogle:
@@ -338,6 +343,15 @@ func (s *service) deliver(ctx context.Context, m *mailboxRow, out *outMessage, e
 		s.log.Info("reply to reserved test addresses only, not sent", "mailbox_id", m.ID)
 		return out.MessageID, nil
 	}
+	if !s.usesResendAPI(m) {
+		// Handed to Resend before the mailbox changed how it sends: another way to send does
+		// not know what Resend has.
+		if awaits, err := s.awaitsResend(ctx, m.WorkspaceID, out.once.message); err != nil {
+			return "", err
+		} else if awaits {
+			return "", permanent(domain.Unconfirmed)
+		}
+	}
 	switch m.OutboundKind {
 	case OutboundSMTP:
 		raw, err := buildMIME(out, false)
@@ -349,7 +363,7 @@ func (s *service) deliver(ctx context.Context, m *mailboxRow, out *outMessage, e
 			return "", permanent(err.Error())
 		}
 		if s.usesResendAPI(m) {
-			if err := s.sendResend(ctx, creds.smtpPassword(), out); err != nil {
+			if err := s.sendResend(ctx, m, creds.smtpPassword(), out); err != nil {
 				return out.MessageID, err
 			}
 			s.keepSentCopy(ctx, m, raw)
@@ -485,7 +499,22 @@ func (s *service) sendMessage(ctx context.Context, wid, mid uuid.UUID, lastAttem
 		s.log.Info("outbound message waits for the provider", "workspace_id", wid, "message_id", mid, "wait", wait.Round(time.Second).String())
 		return river.JobSnooze(wait)
 	}
+	// A reply Resend may have is asked about again with its own idempotency key for as long as
+	// that is safe, also once the attempts are used.
+	if isSend && se.unclear && lastAttempt {
+		s.log.Info("outbound message not confirmed, tried again later", "workspace_id", wid, "message_id", mid, "reason", se.msg)
+		return river.JobSnooze(resendRecheck)
+	}
 	if isSend && se.permanent || lastAttempt {
+		awaits, aerr := s.awaitsResend(ctx, wid, mid)
+		if aerr != nil {
+			return aerr
+		}
+		if awaits {
+			// Not failed, which would ask for it to be written again: it may have arrived.
+			s.log.Warn("outbound message not confirmed by Resend", "workspace_id", wid, "message_id", mid, "reason", err.Error())
+			return s.recordDelivery(ctx, wid, mid, ticketID, "sent", domain.Unconfirmed, stamped, sent)
+		}
 		msg := "Sending failed."
 		if isSend {
 			msg = se.msg
@@ -577,7 +606,7 @@ func (s *service) composeAndSend(ctx context.Context, wid, mid, ticketID uuid.UU
 	if err != nil {
 		return "", nil, err
 	}
-	out := &outMessage{From: from, ReplyTo: replyTo, To: to, Cc: cc, Bcc: bcc, Subject: subject, MessageID: msgID,
+	out := &outMessage{From: from, ReplyTo: replyTo, To: to, Cc: cc, Bcc: bcc, Subject: subject, MessageID: msgID, once: onceForMessage(mid),
 		InReplyTo: inReplyTo, References: refs, HTML: mail.HTML,
 		Text: mail.Text, Attachments: atts, Loop: s.loopToken(m.ID),
 		// The agent's and automations' replies are automatic: autoresponders must not
@@ -594,11 +623,8 @@ func (s *service) composeAndSend(ctx context.Context, wid, mid, ticketID uuid.UU
 		return "", nil, errNotSendable
 	}
 	stamped, err := s.deliverAs(ctx, m, out, envFrom, alias)
-	if err != nil {
-		return stamped, nil, err
-	}
 	return stamped, &sentAs{mailboxID: m.ID, fromEmail: strings.ToLower(out.From.Address), fromName: out.From.Name, ticketMailbox: t.mailboxID == nil,
-		to: dedupe(to), provider: out.sent, html: mail.HTML}, nil
+		to: dedupe(to), provider: out.sent, html: mail.HTML}, err
 }
 
 // composeAndSendThread emails a message of a third-party thread (contracts/api.md
@@ -700,14 +726,11 @@ func (s *service) composeAndSendThread(ctx context.Context, wid, mid, ticketID, 
 		}
 	}
 	mail := tc.RenderEmail(design, parts)
-	out := &outMessage{From: from, ReplyTo: replyTo, To: to, Cc: cc, Subject: subject, MessageID: msgID,
+	out := &outMessage{From: from, ReplyTo: replyTo, To: to, Cc: cc, Subject: subject, MessageID: msgID, once: onceForMessage(mid),
 		InReplyTo: inReplyTo, References: refs, HTML: mail.HTML, Text: mail.Text, Attachments: atts, Loop: s.loopToken(m.ID),
 		AutoGenerated: authorID == nil && system}
 	stamped, err := s.deliver(ctx, m, out, envFrom)
-	if err != nil {
-		return stamped, nil, err
-	}
-	return stamped, &sentAs{mailboxID: m.ID, fromEmail: strings.ToLower(from.Address), fromName: from.Name, to: dedupe(to), html: mail.HTML}, nil
+	return stamped, &sentAs{mailboxID: m.ID, fromEmail: strings.ToLower(from.Address), fromName: from.Name, to: dedupe(to), html: mail.HTML}, err
 }
 
 // threadMessageHeaders returns In-Reply-To and References for a message of a third-party
@@ -854,7 +877,8 @@ func stillSendable(ctx context.Context, q db.Querier, wid, mid uuid.UUID) (bool,
 	return ok, err
 }
 
-// recordDelivery stores the outcome and publishes message.updated.
+// recordDelivery stores the outcome and publishes message.updated. A message recorded as sent
+// with a detail is one the provider did not confirm (delivery_meta.unconfirmed).
 func (s *service) recordDelivery(ctx context.Context, wid, mid, ticketID uuid.UUID, status, detail, stamped string, sent *sentAs) error {
 	return s.d.DB.Tx(ctx, func(tx pgx.Tx) error {
 		if status == "sent" {
@@ -873,6 +897,7 @@ func (s *service) recordDelivery(ctx context.Context, wid, mid, ticketID uuid.UU
 		}
 		// A reply deleted while it was being handed over went out all the same: say so.
 		tag, err := tx.Exec(ctx, `UPDATE messages SET delivery_status = $3, delivery_error = $4,
+			delivery_meta = (delivery_meta - 'resend') || CASE WHEN $3 = 'sent' AND $4 <> '' THEN '{"unconfirmed": true}'::jsonb ELSE '{}'::jsonb END,
 			sent_at = CASE WHEN $3 = 'sent' THEN now() ELSE sent_at END
 			WHERE workspace_id = $1 AND id = $2 AND (delivery_status = 'pending'
 				OR $3 = 'sent' AND delivery_status = 'failed' AND delivery_error = $5)`, wid, mid, status, truncate(detail, 500), domain.DeletedBeforeSent)
@@ -936,7 +961,7 @@ func (s *service) recordDelivery(ctx context.Context, wid, mid, ticketID uuid.UU
 // sendTicketEmail sends an auto-reply or CSAT email from the ticket's reply address. It
 // has no author: the From name reads the address, team or brand, and the signature is the
 // team's or the address's.
-func (s *service) sendTicketEmail(ctx context.Context, a jobs.SendTicketEmailArgs) error {
+func (s *service) sendTicketEmail(ctx context.Context, a jobs.SendTicketEmailArgs, once sendOnce) error {
 	t, err := loadTicketInfo(ctx, s.d.DB.Pool, a.WorkspaceID, a.TicketID)
 	if db.IsNotFound(err) {
 		return nil
@@ -1010,7 +1035,7 @@ func (s *service) sendTicketEmail(ctx context.Context, a jobs.SendTicketEmailArg
 	mail := tc.RenderEmail(design, templates.Parts{Content: body, ContentText: text, Signature: tc.Signature()})
 	out := &outMessage{From: from, ReplyTo: replyTo, To: to, Subject: subject,
 		MessageID: s.autoMessageID(a.WorkspaceID, t.number, m), InReplyTo: inReplyTo, References: refs,
-		HTML: mail.HTML, Text: mail.Text, AutoGenerated: a.AutoGenerated, Date: time.Now(), Loop: s.loopToken(m.ID)}
+		HTML: mail.HTML, Text: mail.Text, AutoGenerated: a.AutoGenerated, Date: time.Now(), Loop: s.loopToken(m.ID), once: once}
 	if thread != nil && thread.Provider == KindGoogle {
 		out.GmailThread = thread.Thread
 	}

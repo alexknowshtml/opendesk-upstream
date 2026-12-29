@@ -248,6 +248,9 @@ function Seen({ seen, at }: { seen: boolean; at?: string }) {
   );
 }
 
+/** Sent, but the sending service never confirmed that it took the email (contracts/api.md "Email"). */
+const isUnconfirmed = (m: Message) => m.delivery_status === "sent" && m.delivery_meta?.unconfirmed === true;
+
 function Delivery({ m, onRetry }: { m: Message; onRetry?: () => void }) {
   const { t } = useTranslation("inbox");
   // A thread message is a note that is emailed to the third party, so it reports delivery.
@@ -272,6 +275,15 @@ function Delivery({ m, onRetry }: { m: Message; onRetry?: () => void }) {
             <CheckCheck className={`size-3 ${waStatus === "read" ? tone.blue.text : ""}`} />
           )}
           {t(`message.whatsapp.${waStatus}`)}
+        </span>
+      </Tooltip>
+    );
+  if (isUnconfirmed(m))
+    return (
+      <Tooltip content={<span data-ph-mask>{m.delivery_error}</span>}>
+        <span className={`inline-flex h-5 items-center gap-1.5 rounded-sm px-1.5 text-[11px] font-medium ${tone.amber.chip}`}>
+          <span className={`size-1.5 rounded-full ${tone.amber.solid}`} />
+          {t("message.unconfirmed")}
         </span>
       </Tooltip>
     );
@@ -781,10 +793,10 @@ export const MessageItem = memo(function MessageItem({
           <SourceDialog open={source} onOpenChange={setSource} title={m.subject} queryKey={qk.of("message-source", m.id)} load={() => api.messages.source(m.id)} file={() => api.messages.sourceFile(m.id)} />
         )}
         {m.ai_action && <AiActionCard action={m.ai_action} />}
-        {failed && m.delivery_error && (
+        {(failed || isUnconfirmed(m)) && m.delivery_error && (
           <p className="mt-3 flex items-start gap-1.5 rounded-md bg-sunken px-2.5 py-2 text-xs text-fg-2">
-            <AlertCircle className={`mt-px size-3.5 shrink-0 ${tone.red.text}`} />
-            <span className="mono">{m.delivery_error}</span>
+            <AlertCircle className={`mt-px size-3.5 shrink-0 ${failed ? tone.red.text : tone.amber.text}`} />
+            <span className={failed ? "mono" : undefined}>{m.delivery_error}</span>
           </p>
         )}
       </div>

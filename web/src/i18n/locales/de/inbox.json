@@ -797,6 +797,7 @@
     "refused": "Der Mailserver hat diese Nachricht abgelehnt",
     "bounced": "Unzustellbar",
     "notDelivered": "Nicht zugestellt",
+    "unconfirmed": "Nicht bestätigt",
     "loadingOriginal": "Original wird geladen",
     "originalMissing": "Die Originalnachricht ist nicht verfügbar.",
     "showOriginal": "Original anzeigen",

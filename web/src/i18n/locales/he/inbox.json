@@ -840,6 +840,7 @@
     "refused": "שרת הדואר דחה את ההודעה הזו",
     "bounced": "חזרה לשולח",
     "notDelivered": "לא נמסרה",
+    "unconfirmed": "לא אושרה",
     "loadingOriginal": "המקור בטעינה",
     "originalMissing": "ההודעה המקורית אינה זמינה.",
     "showOriginal": "הצגת המקור",
