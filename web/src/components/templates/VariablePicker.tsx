@@ -255,7 +255,7 @@ export function VariablePicker({
             size="xs"
             value={tab}
             onChange={setTab}
-            className="w-full [&>button]:flex-1 [&>button]:justify-center"
+            className="w-full [&_[role=radio]]:flex-1 [&_[role=radio]]:justify-center"
             options={[
               { value: "variables", label: ui("variables") },
               { value: "logic", label: ui("logic") },
