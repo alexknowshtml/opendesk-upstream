@@ -385,7 +385,7 @@ func TestNotificationEmailPerTicket(t *testing.T) {
 	was := notifyprefs.Current()
 	per := config.NotifyEmail(was)
 	per.PerTicket = true
-	per.ThreadSubject = true // as on Indy Hall's install: per-ticket emails that Gmail threads by subject
+	per.ThreadSubject = true // together they give Gmail one conversation per ticket
 	notifyprefs.Configure(per)
 	defer notifyprefs.Configure(config.NotifyEmail(was))
 	t1 := f.ticket("SAML with Okta", nil, &f.uid)
@@ -407,6 +407,43 @@ func TestNotificationEmailPerTicket(t *testing.T) {
 	}
 	if f.count(`SELECT count(*) FROM notifications WHERE user_id = $1 AND emailed_at IS NULL`, f.uid) != 0 {
 		t.Fatal("not all marked emailed")
+	}
+}
+
+// TestNotificationEmailPerTicketKeepsCaps: more tickets than the hourly cap leaves room for
+// go out within it, the last email listing the rest, and an early urgent send counts once.
+func TestNotificationEmailPerTicketKeepsCaps(t *testing.T) {
+	f := newNotifyFixture(t, "notifperticketcap")
+	was := notifyprefs.Current()
+	per := config.NotifyEmail(was)
+	per.PerTicket = true
+	per.PerHour, per.PerDay = 3, 10
+	per.InstancePerMinute = 1 << 20 // sends other tests logged in the shared database do not count here
+	notifyprefs.Configure(per)
+	defer notifyprefs.Configure(config.NotifyEmail(was))
+	for _, subject := range []string{"One", "Two", "Three", "Four", "Five"} {
+		id := f.ticket(subject, nil, &f.uid)
+		f.notify(hd.NotifyMentioned, &id, map[string]any{"by": f.maya.String(), "preview": "look at " + subject})
+	}
+	f.send(later())
+	m := f.mails()
+	if len(m) != 3 {
+		t.Fatalf("mails: %d, want the hourly cap of 3", len(m))
+	}
+	all := ""
+	for _, x := range m {
+		all += x.Text
+	}
+	for _, subject := range []string{"One", "Two", "Three", "Four", "Five"} {
+		if !strings.Contains(all, subject) {
+			t.Errorf("no email mentions %q", subject)
+		}
+	}
+	if n := f.count(`SELECT count(*) FROM notification_email_log WHERE user_id = $1`, f.uid); n != 3 {
+		t.Errorf("log rows: %d", n)
+	}
+	if n := f.count(`SELECT count(*) FROM notification_email_log WHERE user_id = $1 AND urgent`, f.uid); n > 1 {
+		t.Errorf("one send counted as %d urgent ones", n)
 	}
 }
 

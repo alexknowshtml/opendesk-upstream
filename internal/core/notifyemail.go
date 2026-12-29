@@ -213,6 +213,7 @@ func (s *svc) sendNotificationEmail(ctx context.Context, tx pgx.Tx, wid, uid uui
 	if d.At.After(now) {
 		return holdEmail(ctx, tx, wid, uid, d.At)
 	}
+	room := pace.Room(now, h)
 	// The instance's send rate: past it, wait a minute; the email is not lost.
 	if pace.InstancePerMinute > 0 {
 		var recent int
@@ -222,17 +223,18 @@ func (s *svc) sendNotificationEmail(ctx context.Context, tx pgx.Tx, wid, uid uui
 		if recent >= pace.InstancePerMinute {
 			return holdEmail(ctx, tx, wid, uid, now.Add(time.Minute))
 		}
+		room = min(room, pace.InstancePerMinute-recent)
 	}
 	if _, err := tx.Exec(ctx, `UPDATE notifications SET emailed_at = $2 WHERE id = ANY($1) AND emailed_at IS NULL`, keepIDs, now); err != nil {
 		return err
 	}
 	groups := [][]emails.Note{keep}
 	if pace.PerTicket && set.Cadence == notifyprefs.CadenceInstant {
-		groups = byTicket(keep)
+		groups = byTicket(keep, room)
 	}
-	for _, g := range groups {
+	for i, g := range groups {
 		if _, err := tx.Exec(ctx, `INSERT INTO notification_email_log (user_id, workspace_id, sent_at, notifications, urgent) VALUES ($1, $2, $3, $4, $5)`,
-			uid, wid, now, len(g), d.Urgent); err != nil {
+			uid, wid, now, len(g), d.Urgent && i == 0); err != nil { // one early send, however many emails
 			return err
 		}
 	}
@@ -268,8 +270,9 @@ func (s *svc) sendNotificationEmail(ctx context.Context, tx pgx.Tx, wid, uid uui
 }
 
 // byTicket splits notes into one group per ticket, in order of each ticket's newest note;
-// notes without a ticket share one group.
-func byTicket(notes []emails.Note) [][]emails.Note {
+// notes without a ticket share one group. At most room groups: past it, the last one lists
+// what is left, so the hourly, daily and instance caps hold.
+func byTicket(notes []emails.Note, room int) [][]emails.Note {
 	var out [][]emails.Note
 	at := map[uuid.UUID]int{}
 	other := -1
@@ -289,6 +292,11 @@ func byTicket(notes []emails.Note) [][]emails.Note {
 			out = append(out, nil)
 		}
 		out[i] = append(out[i], n)
+	}
+	if room = max(room, 1); len(out) > room {
+		rest := slices.Concat(out[room-1:]...)
+		slices.SortStableFunc(rest, func(a, b emails.Note) int { return b.CreatedAt.Compare(a.CreatedAt) })
+		out = append(out[:room-1], rest)
 	}
 	return out
 }
