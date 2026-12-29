@@ -299,7 +299,6 @@ export default function Integrations() {
             <p className="mt-0.5 text-[12px] leading-[18px] text-fg-3">{admin ? t("integrations.catalogHint") : t("integrations.adminsOnly")}</p>
           </div>
           <Segmented<Filter>
-            className="max-w-full flex-wrap"
             size="xs"
             value={filter}
             onChange={setFilter}
