@@ -48,6 +48,10 @@ export type WorkspaceSettings = {
   auto_assign?: AssignMode;
   /** Who hears about a new ticket nobody is assigned to (read only here, set through Assignment). Default "auto". */
   new_ticket_notify?: NewTicketNotify;
+  /** Where Assignment's new_ticket_notify_delay is stored; read and set it through Assignment. Default 0. */
+  new_ticket_notify_delay?: number;
+  /** Where Assignment's new_ticket_quiet_labels is stored; read and set it through Assignment. Default []. */
+  new_ticket_quiet_labels?: string[];
   /** Where Assignment's followup_keeps_assignee is stored; read and set it through Assignment. Default false. */
   followup_keeps_assignee?: boolean;
   /** Where Assignment's alert_quotes_message is stored; read and set it through Assignment. Default false. */
@@ -832,6 +836,10 @@ export type Assignment = {
   /** 0 is off, else 10..1440. */
   auto_away_minutes: number;
   new_ticket_notify: NewTicketNotify;
+  /** settings.new_ticket_notify_delay: seconds a new ticket waits before it is announced, so mail sorting acts first, 0..900. Default 0. */
+  new_ticket_notify_delay: number;
+  /** settings.new_ticket_quiet_labels: a new ticket with one of these labels (any case) is not announced. At most 20. */
+  new_ticket_quiet_labels: string[];
   /** settings.followup_keeps_assignee: an email that answers a closed ticket opens a follow-up assigned to that ticket's assignee. Default false. */
   followup_keeps_assignee: boolean;
   /** settings.alert_quotes_message: new-ticket, customer-reply and thread-reply alerts quote the message, up to 1000 characters with its line breaks, instead of a 140-character excerpt. Default false. */
