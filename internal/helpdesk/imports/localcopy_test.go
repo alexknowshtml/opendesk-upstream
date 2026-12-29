@@ -1,11 +1,18 @@
 package imports
 
 import (
+	"bytes"
+	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
+	"syscall"
 	"testing"
 
+	"github.com/useopendesk/opendesk/internal/config"
+	"github.com/useopendesk/opendesk/internal/deps"
 	"github.com/useopendesk/opendesk/internal/helpdesk/imports/source"
 	"github.com/useopendesk/opendesk/internal/ids"
 )
@@ -15,20 +22,20 @@ import (
 func TestLocalCopy(t *testing.T) {
 	e := newEnv(t)
 	root := t.TempDir()
-	e.s.CopyRoot = root
+	e.s.CopyRoot, e.s.CopyLimit = root, 1<<20
 	var mu sync.Mutex
 	var dirs []string
 	inner := e.s.Factories[Zendesk]
 	e.s.Factories[Zendesk] = func(c source.Credentials, o source.Options) (source.Source, error) {
 		mu.Lock()
-		dirs = append(dirs, o.CacheDir)
+		dirs = append(dirs, o.Copy.Dir)
 		mu.Unlock()
-		if o.CacheDir != "" {
+		if o.Copy.Dir != "" {
 			// What a source keeping a copy leaves behind.
-			if err := os.MkdirAll(o.CacheDir, 0o700); err != nil {
+			if err := os.MkdirAll(o.Copy.Dir, 0o700); err != nil {
 				return nil, err
 			}
-			if err := os.WriteFile(filepath.Join(o.CacheDir, "page"), []byte("{}"), 0o600); err != nil {
+			if err := os.WriteFile(filepath.Join(o.Copy.Dir, "page"), []byte("{}"), 0o600); err != nil {
 				return nil, err
 			}
 		}
@@ -90,5 +97,49 @@ func TestLocalCopy(t *testing.T) {
 	}
 	if _, err := os.Stat(own); !os.IsNotExist(err) {
 		t.Errorf("copy of a completed import after the sweep: %v", err)
+	}
+}
+
+// Copies are kept only where the instance keeps them, and an import whose copy could not be
+// kept goes on without one.
+func TestLocalCopyOffAndFailed(t *testing.T) {
+	var out bytes.Buffer
+	d := &deps.Deps{Cfg: &config.Config{DataDir: t.TempDir(), ImportCopyMaxMB: 1}, Log: slog.New(slog.NewTextHandler(&out, nil))}
+	id := ids.New()
+	if c := New(d).localCopy(id); c.Limit != 1<<20 || c.Dir != filepath.Join(d.Cfg.DataDir, "imports", id.String()) {
+		t.Fatalf("self-hosted copy %+v", c)
+	}
+	off, cloud := *d.Cfg, *d.Cfg
+	off.ImportCopyMaxMB, cloud.StripeSecretKey = 0, "sk_test_x"
+	for name, cfg := range map[string]*config.Config{"off": &off, "with billing": &cloud} {
+		if c := New(&deps.Deps{Cfg: cfg, Log: d.Log}).localCopy(id); c.Dir != "" {
+			t.Errorf("%s: copy in %s", name, c.Dir)
+		}
+	}
+
+	s := New(d)
+	c := s.localCopy(id)
+	if err := os.MkdirAll(c.Dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Full: what it has is still read, and it is said once.
+	c.Failed(source.ErrCopyFull)
+	s.localCopy(id).Failed(source.ErrCopyFull)
+	if s.localCopy(id).Dir == "" {
+		t.Error("a full copy is not read any more")
+	}
+	// The disk refused it: the copy goes, and the log names the import and the reason only.
+	other := ids.New()
+	c = s.localCopy(other)
+	if err := os.MkdirAll(c.Dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	c.Failed(fmt.Errorf("save: %w", &os.PathError{Op: "write", Path: filepath.Join(c.Dir, "ab"), Err: syscall.ENOSPC}))
+	if _, err := os.Stat(c.Dir); !os.IsNotExist(err) || s.localCopy(other).Dir != "" {
+		t.Errorf("the refused copy stays: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 2 || !strings.Contains(lines[1], syscall.ENOSPC.Error()) || strings.Contains(out.String(), d.Cfg.DataDir) {
+		t.Errorf("logged %q", lines)
 	}
 }

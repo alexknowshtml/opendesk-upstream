@@ -78,7 +78,7 @@ func (s *Service) open(ctx context.Context, x *row) (source.Source, error) {
 	o := s.Options
 	// Only the first run keeps a local copy: a sync must read the source as it is now.
 	if x.UpdatedSince == nil {
-		o.CacheDir = s.copyDir(x.ID)
+		o.Copy = s.localCopy(x.ID)
 	}
 	return f(c, o)
 }

@@ -45,6 +45,7 @@ type front struct {
 	opts source.Options
 	api  *source.Client // api2.frontapp.com, or Options.BaseURL in tests
 	auth func(*http.Request)
+	copy *localCopy // what a first run read, kept to resume from; nil without one
 
 	mu    sync.Mutex
 	hosts map[string]*source.Client // <company>.api.frontapp.com, from next links and files
@@ -67,24 +68,13 @@ func New(c source.Credentials, o source.Options) (source.Source, error) {
 	p := &pacer{}
 	s.api.HTTP = paced(s.api.HTTP, p)
 	s.api.Files = paced(s.api.Files, p)
-	if o.CacheDir != "" {
-		s.api.HTTP = s.copied(s.api.HTTP, o.CacheDir)
-		s.api.Files = s.copied(s.api.Files, o.CacheDir)
+	if o.Copy.Dir != "" {
+		s.copy = newLocalCopy(o.Copy)
+		s.api.HTTP.Transport = &copyTransport{c: s.copy, next: s.api.HTTP.Transport}
 	}
 	s.api.Auth = s.auth
 	s.opts = source.Options{Dev: o.Dev, HTTP: s.api.HTTP, Files: s.api.Files}
 	return s, nil
-}
-
-// copied puts the local copy in dir in front of hc's (paced) transport.
-func (s *front) copied(hc *http.Client, dir string) *http.Client {
-	cp := *hc
-	host := ""
-	if u, err := url.Parse(s.api.Base); err == nil {
-		host = u.Host
-	}
-	cp.Transport = &localCopy{dir: dir, next: hc.Transport, apiHost: host}
-	return &cp
 }
 
 // frontHost says h is one of Front's API hosts: api2.frontapp.com or a company's
@@ -773,7 +763,10 @@ func (s *front) Download(ctx context.Context, a source.Attachment) (io.ReadClose
 	if err != nil {
 		return nil, err
 	}
-	return c.Open(ctx, a.URL)
+	if s.copy == nil {
+		return c.Open(ctx, a.URL)
+	}
+	return s.copy.file(a.URL, func() (io.ReadCloser, error) { return c.Open(ctx, a.URL) })
 }
 
 // moved says Front answered with a redirect, which it does for a conversation merged
