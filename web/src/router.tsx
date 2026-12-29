@@ -24,6 +24,7 @@ import { q } from "./lib/queries";
 import { companyFilter, parseCompanySearch, parsePeopleSearch, peopleFilter } from "./lib/directorySort";
 import { productHome, productsOf, requireTickets, settingsProductAvailable } from "./lib/products";
 import { folderById, listQuery, parseInboxSearch, teamQuery } from "./lib/folders";
+import { openingTab } from "./lib/openingTab";
 import { viewOrTicket } from "./lib/viewLink";
 import { withRememberedSort } from "./lib/listSort";
 import { isMailRouteBox, mailListQuery, parseMailSearch } from "./lib/collab/boxes";
@@ -357,14 +358,9 @@ const teamRoute = createRoute({
   beforeLoad: async ({ context, params, search }) => {
     const s = withRememberedSort({ teamId: params.teamId }, search);
     if (s) throw redirect({ to: "/teams/$teamId/{-$ticketId}", params, search: s, replace: true });
-    // With no tab picked, a team inbox opens on Unassigned only when something waits
-    // there; when Unassigned is empty and Open is not, it opens on Open instead, so the
-    // first page is never blank while the next tab has work (Indy Hall, Dec 15 2026).
-    if (!search.tab) {
-      const counts = await context.queryClient.ensureQueryData(q.counts()).catch(() => null);
-      const c = params.teamId === "mine" ? counts?.my_teams : counts?.teams?.[params.teamId];
-      if (c && !c.unassigned && c.open) throw redirect({ to: "/teams/$teamId/{-$ticketId}", params, search: { ...search, tab: "open" }, replace: true });
-    }
+    // With no tab picked it opens on Unassigned, or on Open when only Open has tickets.
+    if (!search.tab && (await openingTab(context.queryClient, params.teamId)) === "open")
+      throw redirect({ to: "/teams/$teamId/{-$ticketId}", params, search: { ...search, tab: "open" }, replace: true });
   },
   loaderDeps: ({ search }) => search,
   loader: async ({ context, params, deps }) => {
@@ -384,6 +380,26 @@ async function requireCollab(qc: QueryClient) {
   const status = await qc.ensureQueryData(q.collabStatus());
   if (!status?.enabled) throw await productHome(qc);
 }
+
+const teamMailRoute = createRoute({
+  getParentRoute: () => appLayout,
+  path: "/teams/$teamId/mail/{-$threadId}",
+  validateSearch: (raw: Record<string, unknown>): { q?: string } => ({ q: parseMailSearch(raw).q }),
+  loaderDeps: ({ search }) => search,
+  loader: async ({ context, params, deps }) => {
+    const qc = context.queryClient;
+    await requireCollab(qc);
+    if (params.threadId) void qc.prefetchQuery(q.mailThread(params.threadId));
+    await Promise.all([
+      qc.ensureQueryData(q.teams()),
+      qc.ensureQueryData(q.mailAccounts()),
+      qc.ensureQueryData(q.mailCounts()),
+      qc.ensureInfiniteQueryData(q.mailThreads(mailListQuery("inbox", deps, params.teamId))),
+    ]);
+  },
+  component: page(() => import("./pages/inbox/TeamMail")),
+  staticData: { title: "mail" },
+});
 
 const mailIndexRoute = createRoute({
   getParentRoute: () => appLayout,
@@ -1028,6 +1044,11 @@ const sAutomations = settingsPage("/automations", "automations", () => import(".
 const sAutomationEdit = createRoute({
   getParentRoute: () => settingsLayout,
   path: "/automations/$automationId",
+  // `from` and `subject` prefill a new automation for mail like a ticket's (the ticket menu's "Filter messages like this").
+  validateSearch: (s: Record<string, unknown>): { from?: string; subject?: string } => ({
+    from: str(s.from)?.trim().slice(0, 320) || undefined,
+    subject: str(s.subject)?.trim().slice(0, 500) || undefined,
+  }),
   loader: ({ context }) => {
     const qc = context.queryClient;
     void qc.prefetchQuery(q.mailboxes());
@@ -1209,6 +1230,7 @@ const routeTree = rootRoute.addChildren([
     inboxRoute,
     everywhereRoute,
     viewRoute,
+    teamMailRoute,
     teamRoute,
     newTicketRoute,
     mailIndexRoute,
