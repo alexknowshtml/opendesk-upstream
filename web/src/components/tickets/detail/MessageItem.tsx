@@ -613,9 +613,10 @@ export const MessageItem = memo(function MessageItem({
         highlight && "shadow-[0_0_0_3px_var(--focus)]",
       )}
     >
-      <header className="flex items-center gap-2.5 px-4 pt-3">
+      <header className="@container flex items-center gap-2.5 px-4 pt-3">
         {bot ? <BotRefFace bot={bot} size={24} /> : m.ai ? <OllieAvatar size={24} /> : <Avatar name={name} src={avatar} size="md" />}
-        {/* overflow-hidden: on a phone the row clips; it never runs under the time beside it. */}
+        {/* overflow-hidden: in a narrow message the row clips; it never runs under the time beside it.
+            The addresses (shrink-[999]) give way before the author's name does. */}
         <div className="flex min-w-0 flex-1 items-baseline gap-2 overflow-hidden">
           {/* A note's name shares the row with the lock alone, so it may take the room. */}
           <span className={cn("min-w-[2.5rem] truncate text-[13px] font-medium", !note && "max-w-[50%]")} data-author data-ph-mask={m.author.contact ? true : undefined}>
@@ -626,12 +627,12 @@ export const MessageItem = memo(function MessageItem({
           {outbound && m.from_account && <OwnAddress />}
           {note ? (
             <span className="flex shrink-0 items-center gap-1 text-[11.5px] font-medium text-fg-2">
-              {/* On a phone the lock and the note's amber frame say it; the words need the room. */}
-              <Lock className={cn("size-3", tone.amber.text)} aria-label={t("message.internalNote")} />
-              <span className="hidden sm:inline">{t("message.internalNote")}</span>
+              {/* In a narrow message the lock and the note's amber frame say it; the words need the room. */}
+              <Lock className={cn("size-3", tone.amber.text)} />
+              <span className="sr-only @sm:not-sr-only">{t("message.internalNote")}</span>
             </span>
           ) : outbound ? (
-            <span className="min-w-0 truncate text-[11.5px] text-fg-3" data-ph-mask>
+            <span className="min-w-0 shrink-[999] truncate text-[11.5px] text-fg-3" data-ph-mask>
               {address && (
                 <span className="text-fg-2">
                   {t("message.fromAddress", { name: m.from_name || name, address })}
@@ -642,7 +643,7 @@ export const MessageItem = memo(function MessageItem({
               {m.cc.length > 0 && `, cc ${m.cc.join(", ")}`}
             </span>
           ) : (
-            <span className="min-w-0 truncate text-[11.5px] text-fg-3" data-ph-mask>
+            <span className="min-w-0 shrink-[999] truncate text-[11.5px] text-fg-3" data-ph-mask>
               {m.from_email}
               {originalTo && " "}
               {originalTo ? (
