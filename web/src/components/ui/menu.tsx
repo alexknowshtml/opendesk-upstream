@@ -45,13 +45,13 @@ export function MenuContent({
 }
 
 /**
- * With a menu open, a key an item shows runs that item, as it would with the menu closed;
- * otherwise the press only jumped to an item by its first letter and the shortcut seemed dead.
+ * With a menu open, the key of a shortcut an item names runs that item, as it would with the
+ * menu closed, instead of jumping to an item by its first letter. A submenu's keys reach here
+ * through React's tree and stay its own.
  */
 function pressShownShortcut(e: ReactKeyboardEvent<HTMLDivElement>) {
-  if (e.nativeEvent.isComposing) return;
-  const name = keyName(e.nativeEvent);
-  const item = e.currentTarget.querySelector<HTMLElement>(`[data-shortcut-key="${CSS.escape(name)}"]:not([data-disabled])`);
+  if (e.nativeEvent.isComposing || !e.currentTarget.contains(e.target as Node)) return;
+  const item = e.currentTarget.querySelector<HTMLElement>(`[data-shortcut-key="${CSS.escape(keyName(e.nativeEvent))}"]:not([data-disabled])`);
   if (!item) return;
   e.preventDefault();
   item.click();
