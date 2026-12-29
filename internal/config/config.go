@@ -162,6 +162,11 @@ type Config struct {
 	// MailboxResendAPI sends mailboxes set up with smtp.resend.com through Resend's HTTP
 	// API, which keeps In-Reply-To and References (MAILBOX_RESEND_API, default off).
 	MailboxResendAPI bool
+	// MemberDirectAdd lets an admin, or an API key with members:write, add a member by email
+	// without an invitation they accept (MEMBER_DIRECT_ADD). On by default where one
+	// organization runs the instance, off with billing configured: accounts are then shared by
+	// customers who do not know each other, and joining a workspace is the person's own choice.
+	MemberDirectAdd bool
 	// Collab (contracts/collab.md): members' own mail accounts. COLLAB (default on) makes it
 	// exist on this instance; with billing it is on the Pro and Premium plans. The OAuth
 	// clients default to the mailbox clients; COLLAB_IMAP (default on) offers IMAP accounts.
@@ -414,6 +419,8 @@ type NotifyEmail struct {
 	// with what happened in the sender's display name, so clients that match subjects
 	// (Gmail) thread them per ticket.
 	ThreadSubject bool
+	// PerTicket: with instant cadence, each ticket gets its own email instead of one list.
+	PerTicket bool
 }
 
 // NotifyEmailDefaults are the pacing defaults: strict for opendesk Cloud, relaxed for
@@ -456,6 +463,7 @@ func loadNotifyEmail(billing bool) (NotifyEmail, error) {
 	n.InstancePerMinute = envInt("NOTIFY_EMAIL_INSTANCE_PER_MINUTE", n.InstancePerMinute)
 	n.ActiveWindow = envDuration("NOTIFY_EMAIL_ACTIVE_WINDOW", n.ActiveWindow)
 	n.ThreadSubject = envBool("NOTIFY_EMAIL_THREAD_SUBJECT", false)
+	n.PerTicket = envBool("NOTIFY_EMAIL_PER_TICKET", false)
 	return n, n.Validate()
 }
 
@@ -701,6 +709,7 @@ func Load() (*Config, error) {
 	c.MailboxIMAP = envBool("MAILBOX_IMAP", true)
 	c.MailboxSystemSend = envBool("MAILBOX_SYSTEM_SEND", true)
 	c.MailboxResendAPI = envBool("MAILBOX_RESEND_API", false)
+	c.MemberDirectAdd = envBool("MEMBER_DIRECT_ADD", !c.BillingEnabled())
 	c.Collab = envBool("COLLAB", true)
 	c.CollabIMAP = envBool("COLLAB_IMAP", true)
 	c.CollabGoogleClientID, c.CollabGoogleClientSecret = env("COLLAB_GOOGLE_CLIENT_ID", ""), env("COLLAB_GOOGLE_CLIENT_SECRET", "")
