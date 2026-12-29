@@ -130,6 +130,7 @@ services:
       MAILBOX_IMAP: ${MAILBOX_IMAP:-true}
       MAILBOX_SYSTEM_SEND: ${MAILBOX_SYSTEM_SEND:-true}
       MEMBER_DIRECT_ADD: ${MEMBER_DIRECT_ADD:-}
+      IMPORT_COPY_MAX_MB: ${IMPORT_COPY_MAX_MB:-5120}
       # Collab: members' own mail accounts (contracts/collab.md).
       COLLAB: ${COLLAB:-true}
       COLLAB_IMAP: ${COLLAB_IMAP:-true}

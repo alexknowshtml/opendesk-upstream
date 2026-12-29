@@ -142,6 +142,9 @@ type Config struct {
 	// not affected.
 	GoogleMailboxOAuth    bool
 	MicrosoftMailboxOAuth bool
+	// ImportCopyMaxMB bounds the local copy an import resumes from (IMPORT_COPY_MAX_MB, 0
+	// keeps none); read it through ImportCopyLimit.
+	ImportCopyMaxMB int
 	// MailhostISPDB lets mailbox server detection ask Thunderbird's ISPDB
 	// (autoconfig.thunderbird.net), which sends it the domain name. Default: on when
 	// billing is configured (the hosted service), off otherwise.
@@ -367,6 +370,16 @@ func (c *Config) AdminOrigin() string {
 // CollabGooglePush reports whether Gmail accounts sync on Gmail's push as well as on a timer.
 func (c *Config) CollabGooglePush() bool {
 	return c.CollabGooglePubSubTopic != "" && c.CollabGooglePubSubServiceAccount != ""
+}
+
+// ImportCopyLimit is the most bytes one import keeps of what it read from the other
+// product, to resume from; 0 keeps none. opendesk Cloud never keeps one: its workers have
+// no disk of their own that outlives them.
+func (c *Config) ImportCopyLimit() int64 {
+	if c.BillingEnabled() {
+		return 0
+	}
+	return int64(max(c.ImportCopyMaxMB, 0)) << 20
 }
 
 // BillingEnabled reports whether plans, limits and the AI balance are enforced.
@@ -705,6 +718,7 @@ func Load() (*Config, error) {
 	c.MailhostISPDB = envBool("MAILHOST_ISPDB", c.BillingEnabled())
 	c.MailboxIMAP = envBool("MAILBOX_IMAP", true)
 	c.MailboxSystemSend = envBool("MAILBOX_SYSTEM_SEND", true)
+	c.ImportCopyMaxMB = envInt("IMPORT_COPY_MAX_MB", 5120)
 	c.MemberDirectAdd = envBool("MEMBER_DIRECT_ADD", !c.BillingEnabled())
 	c.Collab = envBool("COLLAB", true)
 	c.CollabIMAP = envBool("COLLAB_IMAP", true)
