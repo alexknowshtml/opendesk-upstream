@@ -45,18 +45,21 @@ const (
 	ScopeMembersWrite = "members:write"
 	ScopeRealtime     = "realtime"
 	// ScopeCollabDraft lets an API key read the Collab conversations of the member who
-	// created it and save reply drafts there, never send them or change any mail's state
+	// created it and save replies and forwards there, never send them or change any mail's state
 	// (contracts/collab.md "AI drafts"). The key acts as that member while they are an
 	// agent or above in the workspace, and sees exactly what they see.
 	ScopeCollabDraft = "collab:draft"
 	// ScopeCollabOrganize lets a key archive and move conversations on its selected mail accounts.
 	ScopeCollabOrganize = "collab:organize"
+	// ScopeCollabSend lets a key send saved drafts from its selected mail accounts, each one
+	// after the person said yes in their AI client (contracts/collab.md "Sending from an AI client").
+	ScopeCollabSend = "collab:send"
 	// ScopeCollabNotes lets a key post internal notes on selected accounts.
 	ScopeCollabNotes = "collab:notes"
 )
 
 var AllScopes = []string{ScopeTicketsRead, ScopeTicketsWrite, ScopeTicketsNotes, ScopeContactsRead, ScopeContactsWrite,
-	ScopeKBRead, ScopeKBWrite, ScopeChangelogRead, ScopeChangelogWrite, ScopeWikiRead, ScopeWikiWrite, ScopeSettingsRead, ScopeSettingsWrite, ScopeMembersWrite, ScopeRealtime, ScopeCollabDraft, ScopeCollabOrganize, ScopeCollabNotes}
+	ScopeKBRead, ScopeKBWrite, ScopeChangelogRead, ScopeChangelogWrite, ScopeWikiRead, ScopeWikiWrite, ScopeSettingsRead, ScopeSettingsWrite, ScopeMembersWrite, ScopeRealtime, ScopeCollabDraft, ScopeCollabOrganize, ScopeCollabNotes, ScopeCollabSend}
 
 type Kind string
 

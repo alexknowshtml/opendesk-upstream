@@ -164,6 +164,9 @@
       "error": "Couldn't change the key's bot"
     },
     "notes": "Add notes",
+    "draft": "Draft replies and forwards",
+    "send": "Send mail, asking you first",
+    "sendHint": "Choose the accounts this key can send from. Your AI app shows you each email and sends it only after you say yes.",
     "organize": {
       "label": "Organize mail",
       "accounts": "Mail accounts",
@@ -200,6 +203,7 @@
         "read": "read only",
         "subscribe": "live events (subscribe)",
         "draft": "drafts replies as you",
+        "send": "sends mail, asking you first",
         "organize": "organizes mail",
         "notes": "adds internal notes",
         "draftOrganize": "drafts replies and organizes mail"
@@ -207,6 +211,7 @@
       "word": {
         "subscribe": "subscribe",
         "draft": "drafts as you",
+        "send": "send",
         "organize": "organize",
         "notes": "add notes",
         "draftOrganize": "draft and organize"

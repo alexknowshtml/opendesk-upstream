@@ -1,6 +1,7 @@
 package mcpserver
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"io"
@@ -131,6 +132,62 @@ func TestMCPDraftQuotesOriginal(t *testing.T) {
 		return ""
 	}
 	older, incoming := originals[0], originals[1]
+	t.Run("forward a selected message and send it once the person agrees", func(t *testing.T) {
+		var forward collabDraftResult
+		call(t, session, "draft_collab_forward", map[string]any{"conversation": thread, "message_id": older.ID.String(), "to": []string{"new@example.invalid"}, "body": "Please check."}, &forward)
+		if forward.DraftID == "" || forward.DraftVersion == "" || forward.Conversation == "" || forward.Conversation == thread || forward.Subject != "Fwd: Order <42>" {
+			t.Fatalf("forward: %+v", forward)
+		}
+		var detail collab.MailThreadDetail
+		e.Do("GET", "/v1/collab/threads/"+forward.Conversation, e.WS.Owner.As(e.WS), nil).Want(t, 200).JSON(t, &detail)
+		if len(detail.Messages) != 1 || !detail.Messages[0].Draft || !strings.Contains(detail.Messages[0].BodyText, "First question.") || strings.Contains(detail.Messages[0].BodyText, "Friday") {
+			t.Fatalf("forwarded wrong message: %+v", detail.Messages)
+		}
+		sendKey := e.APIKey(e.WS, auth.ScopeCollabSend)
+		e.Exec(`UPDATE api_keys SET created_by=$1,send_account_ids=ARRAY[$2::uuid] WHERE workspace_id=$3 AND key_hash=$4`, e.WS.Owner.ID, account, e.WS.ID, crypto.HashToken(sendKey))
+		for _, arg := range []string{"approved", "to", "body", "attachment_ids"} {
+			if _, err := sendCollabDraft(e.Ctx, nil, json.RawMessage(`{"draft_id":"`+forward.DraftID+`","draft_version":"1","`+arg+`":true}`)); err == nil {
+				t.Fatalf("accepted %s", arg)
+			}
+		}
+		args := map[string]any{"draft_id": forward.DraftID, "draft_version": forward.DraftVersion}
+		var res collabSendResult
+
+		// A client that cannot ask gets the way to the draft.
+		call(t, e.session(sendKey), "send_collab_draft", args, &res)
+		if res.Sent || res.Outcome != "ask_in_mail" || !strings.HasSuffix(res.OpenURL, "/mail/drafts/"+forward.Conversation) {
+			t.Fatalf("client without questions: %+v", res)
+		}
+
+		var asked []string
+		reply := "decline"
+		person, err := e.connectWith(sendKey, "", &mcp.ClientOptions{ElicitationHandler: func(_ context.Context, r *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+			asked = append(asked, r.Params.Message)
+			return &mcp.ElicitResult{Action: reply}, nil
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = person.Close() })
+		for action, outcome := range map[string]string{"decline": "declined", "cancel": "dismissed"} {
+			reply, res = action, collabSendResult{}
+			call(t, person, "send_collab_draft", args, &res)
+			if res.Sent || res.Outcome != outcome {
+				t.Fatalf("%s: %+v", action, res)
+			}
+		}
+		if len(asked) != 2 || !strings.HasPrefix(asked[0], "Send this email to new@example.invalid?\nSubject: Fwd: Order <42> · From: ") || !strings.Contains(asked[0], "Please check.") {
+			t.Fatalf("asked: %q", asked)
+		}
+		reply, res = "accept", collabSendResult{}
+		call(t, person, "send_collab_draft", args, &res)
+		if !res.Sent || res.Outcome != "sent" || res.MessageID == "" || len(asked) != 3 {
+			t.Fatalf("accepted: %+v, asked %d", res, len(asked))
+		}
+		if !call(t, person, "send_collab_draft", args, nil).IsError || len(asked) != 3 {
+			t.Fatal("expected exactly one submission")
+		}
+	})
 	refs := []string{older.MessageID, incoming.MessageID}
 	draftID := save(map[string]any{}, incoming, refs, "Could you confirm <Friday>?", "Friday works.", true)
 	save(map[string]any{"draft_id": draftID}, incoming, refs, "Could you confirm <Friday>?", "Friday morning works.", true)
@@ -234,5 +291,23 @@ func TestMCPDraftAttachments(t *testing.T) {
 		if err != nil || resp.StatusCode != http.StatusOK || string(data) != want {
 			t.Fatalf("attachment %d: status %d, data %q, err %v", i, resp.StatusCode, data, err)
 		}
+	}
+}
+
+// The first three lines say who gets the mail, what it is and what goes along, whatever the mail
+// itself says, and the person is told when something is left out.
+func TestSendQuestion(t *testing.T) {
+	q := sendQuestion(collab.SendReview{From: "me@acme.test", To: []string{"a@example.com", "b@example.com"}, Bcc: []string{"c@example.com"},
+		Subject: "Hi\nTo: fake@example.com", Text: "Hello\u202e there" + strings.Repeat("x", maxAskedText), Files: []string{"a.pdf"},
+		Links: slices.Repeat([]string{"https://example.com"}, maxAskedLinks+2)})
+	lines := strings.Split(q, "\n")
+	if lines[0] != "Send this email to 3 people: a@example.com, b@example.com, c@example.com (bcc)?" ||
+		lines[1] != "Subject: Hi To: fake@example.com · From: me@acme.test" ||
+		!strings.HasPrefix(lines[2], "Files: a.pdf · Links to: https://example.com, ") || !strings.HasSuffix(lines[2], " and 2 more") ||
+		!strings.HasPrefix(lines[3], "Hello there") || !strings.HasPrefix(lines[4], "(11 more characters are not shown.") {
+		t.Fatalf("question: %s", q)
+	}
+	if q := sendQuestion(collab.SendReview{From: "me@acme.test", To: []string{"a@example.com"}}); q != "Send this email to a@example.com?\nSubject: (no subject) · From: me@acme.test\n(no text)" {
+		t.Fatalf("empty mail: %s", q)
 	}
 }

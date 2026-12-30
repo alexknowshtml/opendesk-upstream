@@ -192,6 +192,37 @@ Give each contact and company the id your own system uses as its `external_id`. 
 
 Creating a contact whose email or `external_id` another contact already has, or a company whose domain or `external_id` is taken, fails with `already_exists` and returns that record as `existing`, so the client can update it. Pass `if_exists: "update"` to update it in the same call. Updates never drop labels or field values you did not name. Deleting, merging and blocking contacts stay in the app (or the API bridge, with the same permissions).
 
+### Forward a message
+
+With `collab:draft`, read the conversation with `get_collab_conversation` to choose a message, then call `draft_collab_forward`:
+
+```json
+{
+  "conversation": "<conversation id>",
+  "message_id": "<message id>",
+  "to": ["review@example.com"],
+  "body": "Please review."
+}
+```
+
+The recipients and your introduction are optional. The draft holds the original message with its files, in a new conversation under Drafts. Nothing is sent.
+
+### Send a draft
+
+With `collab:send`, your AI app can send a draft for you. It always asks you first: your app shows the sender, every recipient, the subject, the files, the links and the text, and the email goes out only when you say yes. You don't have to open opendesk.
+
+1. In **Settings → API keys**, choose **Send mail, asking you first** and select the accounts the key may send from. No preset includes it, and it gives no permission to read or write mail, so most keys also need `collab:draft`.
+2. Ask your AI app to send the draft. It calls `send_collab_draft` with the `draft_id` and `draft_version` from the draft tool.
+3. Check the email your app shows you, and accept or decline.
+
+The answer counts for the version you saw, for 15 minutes. If the draft changes, you are asked again.
+
+Asking works in apps that support MCP elicitation on protocol version 2026-07-28. In any other app the tool sends nothing and returns a link to the draft in Mail, where you press **Send**.
+
+Your AI app is what shows the question and passes on your answer, so give `collab:send` only to an app you trust, and don't let it accept questions by itself.
+
+If the mail provider doesn't confirm a send, the tool returns `outcome: "unknown"`. The email may have gone out, so check Sent before you save a new version. The provider's size limits apply: send large Microsoft drafts from Mail.
+
 ### Organize OpenDesk Mail
 
 Enable `collab:organize` in **Settings → API keys** and select the mail accounts the key may organize. Presets leave it off. Its access follows the key creator's current role and account visibility. You can give a key this scope independently of `collab:draft`.

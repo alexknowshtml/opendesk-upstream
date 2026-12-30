@@ -16,8 +16,9 @@ import (
 
 // Collab tools (contracts/collab.md "AI drafts"): an API key with collab:draft reads the
 // conversations of the member who created it, saves reply drafts for a person to review
-// and send, and leaves the team AI notes. Nothing here sends, marks read or unread,
-// moves or assigns; the API refuses those routes to a key whatever a tool asks.
+// and send, and leaves the team AI notes. Sending is its own scope and always asks the
+// person first (tools_collab_send.go). Nothing here marks read or unread, moves or
+// assigns; the API refuses those routes to a key whatever a tool asks.
 
 const (
 	maxListConversations = 50
@@ -60,6 +61,28 @@ func collabTools() []*tool {
 				"Executables and scripts are refused. Unused uploads are deleted after 24 hours.",
 			Schema: attachmentUploadSchema(),
 			Run:    uploadCollabAttachment,
+		},
+		{
+			Name: "draft_collab_forward", Title: "Draft a mail forward for review", Scopes: scopes,
+			Description: "Save a separate forward draft with the selected message and its original files. Nothing is sent. Leave recipients empty for the reviewer to fill in.",
+			Schema: obj(map[string]any{
+				"conversation": str("The conversation id."),
+				"message_id":   str("The non-draft message to forward from this conversation."),
+				"body":         strN("Optional introduction in markdown.", 1, maxBodyChars),
+				"to":           arr("Recipients.", strN("", 3, 254), 20),
+				"cc":           arr("Copied addresses.", strN("", 3, 254), 20),
+			}, "conversation", "message_id"),
+			Run: draftCollabForward,
+		},
+		{
+			Name: "send_collab_draft", Title: "Send a mail draft", Scopes: []string{auth.ScopeCollabSend},
+			Offer:       func(p *auth.Principal) bool { return p.Kind == auth.KindAPIKey },
+			Destructive: true, OpenWorld: true,
+			Description: "Send one saved version of a mail draft from an account this key may send from. The person is asked in their app first. " +
+				"Before you call this, write the whole email in the chat, since some apps fold a long question. Then call it without asking them yourself. When their app cannot ask, nothing is sent and you get a link where they press Send themselves. " +
+				"If they say no, leave the draft and do not ask again unless they bring it up. Never repeat a send whose outcome is unknown.",
+			Schema: obj(map[string]any{"draft_id": str("Saved draft id."), "draft_version": str("Saved revision shown by the draft tool or conversation.")}, "draft_id", "draft_version"),
+			Run:    sendCollabDraft,
 		},
 		{
 			Name: "draft_collab_reply", Title: "Draft a mail reply for review", Scopes: scopes, Idempotent: true,
@@ -240,21 +263,23 @@ type apiMailThread struct {
 }
 
 type apiMailMessage struct {
-	ID          string        `json:"id"`
-	From        mailAddress   `json:"from"`
-	To          []mailAddress `json:"to"`
-	Cc          []mailAddress `json:"cc"`
-	ReplyTo     []mailAddress `json:"reply_to"`
-	Subject     string        `json:"subject"`
-	BodyHTML    string        `json:"body_html"`
-	BodyText    string        `json:"body_text"`
-	SentAt      time.Time     `json:"sent_at"`
-	Draft       bool          `json:"draft"`
-	DraftID     *string       `json:"draft_id"`
-	InReplyToID string        `json:"in_reply_to_id"`
-	DraftedByAI *string       `json:"drafted_by_ai"`
-	Outgoing    bool          `json:"outgoing"`
-	Attachments []struct {
+	ThreadID     string        `json:"thread_id"`
+	DraftVersion string        `json:"draft_version"`
+	ID           string        `json:"id"`
+	From         mailAddress   `json:"from"`
+	To           []mailAddress `json:"to"`
+	Cc           []mailAddress `json:"cc"`
+	ReplyTo      []mailAddress `json:"reply_to"`
+	Subject      string        `json:"subject"`
+	BodyHTML     string        `json:"body_html"`
+	BodyText     string        `json:"body_text"`
+	SentAt       time.Time     `json:"sent_at"`
+	Draft        bool          `json:"draft"`
+	DraftID      *string       `json:"draft_id"`
+	InReplyToID  string        `json:"in_reply_to_id"`
+	DraftedByAI  *string       `json:"drafted_by_ai"`
+	Outgoing     bool          `json:"outgoing"`
+	Attachments  []struct {
 		Filename string `json:"filename"`
 		Inline   bool   `json:"inline"`
 	} `json:"attachments"`
@@ -301,18 +326,19 @@ type outConversation struct {
 }
 
 type outMail struct {
-	ID          string    `json:"id"`
-	From        string    `json:"from"`
-	To          []string  `json:"to,omitempty"`
-	Cc          []string  `json:"cc,omitempty"`
-	At          time.Time `json:"at"`
-	Outgoing    bool      `json:"outgoing,omitempty"`
-	Draft       bool      `json:"draft,omitempty"`
-	DraftID     string    `json:"draft_id,omitempty"`
-	DraftedByAI string    `json:"drafted_by_ai,omitempty"`
-	Attachments []string  `json:"attachments,omitempty"`
-	Text        string    `json:"text"`
-	Truncated   bool      `json:"truncated,omitempty"`
+	ID           string    `json:"id"`
+	From         string    `json:"from"`
+	To           []string  `json:"to,omitempty"`
+	Cc           []string  `json:"cc,omitempty"`
+	At           time.Time `json:"at"`
+	Outgoing     bool      `json:"outgoing,omitempty"`
+	Draft        bool      `json:"draft,omitempty"`
+	DraftID      string    `json:"draft_id,omitempty"`
+	DraftVersion string    `json:"draft_version,omitempty"`
+	DraftedByAI  string    `json:"drafted_by_ai,omitempty"`
+	Attachments  []string  `json:"attachments,omitempty"`
+	Text         string    `json:"text"`
+	Truncated    bool      `json:"truncated,omitempty"`
 }
 
 type outComment struct {
@@ -469,6 +495,7 @@ func renderConversation(d *apiMailDetail) conversationOut {
 		om := outMail{ID: m.ID, From: addressText(m.From), To: emailsOf(m.To), Cc: emailsOf(m.Cc), At: m.SentAt, Outgoing: m.Outgoing, Draft: m.Draft}
 		if m.DraftID != nil {
 			om.DraftID = *m.DraftID
+			om.DraftVersion = m.DraftVersion
 		}
 		if m.DraftedByAI != nil {
 			om.DraftedByAI = *m.DraftedByAI
@@ -632,6 +659,7 @@ func releaseCollabConversation(ctx context.Context, c *caller, raw json.RawMessa
 }
 
 type collabDraftResult struct {
+	DraftVersion string   `json:"draft_version"`
 	DraftID      string   `json:"draft_id"`
 	Conversation string   `json:"conversation"`
 	To           []string `json:"to"`
@@ -642,7 +670,7 @@ type collabDraftResult struct {
 	Note         string   `json:"note"`
 }
 
-const collabDraftNote = "saved as a draft, not sent; a person reviews, edits and sends it"
+const collabDraftNote = "saved as a draft, not sent; a person reviews, edits and sends it, or send_collab_draft asks them"
 
 func draftCollabReply(ctx context.Context, c *caller, raw json.RawMessage) (any, error) {
 	a, err := decode[struct {
@@ -766,7 +794,11 @@ func draftCollabReply(ctx context.Context, c *caller, raw json.RawMessage) (any,
 			return nil, err
 		}
 	}
-	out := collabDraftResult{Conversation: d.Thread.ID, To: emailsOf(saved.To), Cc: emailsOf(saved.Cc), Subject: saved.Subject, Note: collabDraftNote}
+	return collabDraftOutput(saved), nil
+}
+
+func collabDraftOutput(saved apiMailMessage) collabDraftResult {
+	out := collabDraftResult{Conversation: saved.ThreadID, DraftVersion: saved.DraftVersion, To: emailsOf(saved.To), Cc: emailsOf(saved.Cc), Subject: saved.Subject, Note: collabDraftNote}
 	if saved.DraftID != nil {
 		out.DraftID = *saved.DraftID
 	}
@@ -778,7 +810,7 @@ func draftCollabReply(ctx context.Context, c *caller, raw json.RawMessage) (any,
 			out.Attachments = append(out.Attachments, file.Filename)
 		}
 	}
-	return out, nil
+	return out
 }
 
 // answered picks the named message, or the latest incoming mail. An outgoing-only
@@ -850,4 +882,44 @@ func replyRecipients(d *apiMailDetail, m *apiMailMessage, all bool) (to, cc []st
 		add(&cc, m.Cc...)
 	}
 	return to, cc
+}
+
+func draftCollabForward(ctx context.Context, c *caller, raw json.RawMessage) (any, error) {
+	a, err := decode[struct {
+		Conversation string   `json:"conversation"`
+		MessageID    string   `json:"message_id"`
+		Body         string   `json:"body"`
+		To           []string `json:"to"`
+		Cc           []string `json:"cc"`
+	}](raw)
+	if err != nil {
+		return nil, err
+	}
+	if a.MessageID == "" || len(a.To) > 20 || len(a.Cc) > 20 {
+		return nil, invalid("choose a message and at most 20 to and 20 cc addresses")
+	}
+	html := ""
+	if strings.TrimSpace(a.Body) != "" {
+		if html, err = markdownBody(a.Body); err != nil {
+			return nil, err
+		}
+	}
+	d, err := loadConversation(ctx, c, a.Conversation)
+	if err != nil {
+		return nil, err
+	}
+	orig, err := answered(d, a.MessageID)
+	if err != nil {
+		return nil, err
+	}
+	if a.To == nil {
+		a.To = []string{}
+	}
+	body := map[string]any{"account_id": d.Account.ID, "mode": "forward", "message_id": orig.ID, "to": a.To,
+		"cc": a.Cc, "subject": "", "body_html": html, "forward_attachments": true}
+	var saved apiMailMessage
+	if err := c.do(ctx, http.MethodPost, "/v1/collab/drafts", nil, body, &saved); err != nil {
+		return nil, err
+	}
+	return collabDraftOutput(saved), nil
 }
