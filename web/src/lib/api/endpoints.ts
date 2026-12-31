@@ -307,6 +307,12 @@ export const api = {
       http.post<T.TokenResponse>("/v1/auth/register", b, pub),
     login: (b: { email: string; password: string; turnstile_token?: string }) =>
       http.post<T.LoginResponse>("/v1/auth/login", b, pub),
+    /** Emails a 6-digit code and a link. `session` goes back with the code; the link needs nothing else. */
+    emailCodeStart: (b: { email: string; redirect_to?: string; turnstile_token?: string }) =>
+      http.post<{ session: string; expires_in: number }>("/v1/auth/email-code/start", b, pub),
+    emailCodeVerify: (b: { session: string; code: string } | { link: string }) =>
+      http.post<T.EmailCodeResponse>("/v1/auth/email-code/verify", b, pub),
+    emailCodeRegister: (b: { signup_token: string; name: string }) => http.post<T.TokenResponse>("/v1/auth/email-code/register", b, pub),
     mfa: (b: { mfa_token: string; code: string }) => http.post<T.TokenResponse>("/v1/auth/mfa", b, pub),
     /** Sign out of one account in this browser (the active one by default), or of every account. */
     logout: (b: { user_id?: string; all?: boolean } = {}) => http.post<void>("/v1/auth/logout", b, { workspace: false }),
@@ -344,6 +350,10 @@ export const api = {
     heartbeat: () => http.post<void>("/v1/me/heartbeat"),
     password: (current_password: string, new_password: string) =>
       http.post<void>("/v1/me/password", { current_password, new_password }, { workspace: false }),
+    email: () => http.get<T.EmailChange>("/v1/me/email", { workspace: false }),
+    /** Sends a link to the new address; the account moves to it when the link is opened. */
+    changeEmail: (b: { email: string; password?: string; code?: string }) => http.post<T.EmailChange>("/v1/me/email", b, { workspace: false }),
+    cancelEmailChange: () => http.del<void>("/v1/me/email", undefined, { workspace: false }),
     sessions: () => http.get<T.Session[] | T.Page<T.Session>>("/v1/me/sessions", { workspace: false }),
     revokeSession: (id: string) => http.del(`/v1/me/sessions/${id}`, undefined, { workspace: false }),
     delete: (b: { password?: string; code?: string }) => http.del("/v1/me", b, { workspace: false }),
@@ -496,8 +506,8 @@ export const api = {
     test: (b: RoutingTestBody) => http.post<T.RoutingTest>("/v1/routing/test", b),
   },
   apiKeys: {
-    ...crud<T.ApiKey, { name: string; scopes: string[]; expires_at?: string | null; private_team_ids?: string[]; record_requests?: boolean; bot_id?: string | null; mail_account_ids?: string[] }>("/v1/api-keys"),
-    create: (b: { name: string; scopes: string[]; expires_at?: string | null; private_team_ids?: string[]; record_requests?: boolean; bot_id?: string | null; mail_account_ids?: string[] }) =>
+    ...crud<T.ApiKey, { name: string; scopes: string[]; expires_at?: string | null; private_team_ids?: string[]; record_requests?: boolean; bot_id?: string | null; mail_account_ids?: string[]; send_account_ids?: string[]; draft_account_ids?: string[] }>("/v1/api-keys"),
+    create: (b: { name: string; scopes: string[]; expires_at?: string | null; private_team_ids?: string[]; record_requests?: boolean; bot_id?: string | null; mail_account_ids?: string[]; send_account_ids?: string[] }) =>
       http.create<T.ApiKey & { secret: string }>("/v1/api-keys", b),
     /** The key's recorded requests, newest first (admins; "Record requests" on the key). */
     requests: (id: string, q?: ListQuery & T.ApiKeyRequestFilter) => http.get<T.Page<T.ApiKeyRequest>>(`/v1/api-keys/${id}/requests`, { query: q }),
@@ -509,11 +519,17 @@ export const api = {
     connections: () => http.get<{ data: T.AIClientConnection[] }>("/v1/ai-clients/connections"),
     revoke: (id: string) => http.del(`/v1/ai-clients/connections/${id}`),
   },
+  /** An AI agent's request for an API key, by the code it shows. Approving names the workspace the key is for. */
+  agentRequests: {
+    lookup: (code: string) => http.post<T.AgentRequest>("/v1/agent-requests/lookup", { code }, { workspace: false }),
+    approve: (code: string, workspaceId: string, mailAccountIds: string[]) => http.post<void>("/v1/agent-requests/approve", { code, mail_account_ids: mailAccountIds }, { workspace: workspaceId }),
+    deny: (code: string) => http.post<void>("/v1/agent-requests/deny", { code }, { workspace: false }),
+  },
   /** The MCP OAuth consent page. Signed-in user, no workspace header. */
   oauth: {
     request: (id: string) => http.get<T.OAuthRequest>(`/v1/oauth/requests/${id}`, { workspace: false }),
-    approve: (id: string, workspaceId: string) =>
-      http.post<T.OAuthDecision>(`/v1/oauth/requests/${id}/approve`, { workspace_id: workspaceId }, { workspace: false }),
+    approve: (id: string, workspaceId: string, mailAccountIds: string[]) =>
+      http.post<T.OAuthDecision>(`/v1/oauth/requests/${id}/approve`, { workspace_id: workspaceId, mail_account_ids: mailAccountIds }, { workspace: false }),
     deny: (id: string) => http.post<T.OAuthDecision>(`/v1/oauth/requests/${id}/deny`, undefined, { workspace: false }),
   },
   webhooks: {

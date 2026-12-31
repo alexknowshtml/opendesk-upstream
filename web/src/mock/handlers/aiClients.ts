@@ -5,11 +5,12 @@
 // Any well-formed request id the mock hasn't seen opens a demo request from Claude, so
 // /oauth/consent?request=<uuid> works without an AI client. Answered requests are gone.
 
-import type { AgentSetup, AgentSetupStep, AIClientConnection, AIClientServer, AIClientTool, OAuthRequest, Role } from "@/lib/api/types";
+import type { AgentRequest, AgentSetup, AgentSetupStep, AIClientConnection, AIClientServer, AIClientTool, ConnectableMailAccount, OAuthRequest, Role } from "@/lib/api/types";
 import { aiKeyOf } from "../aiKey";
-import { db, userRef, type WsData } from "../db";
-import { HttpError, del, forbidden, get, invalid, notFound, post, respond } from "../router";
+import { db, me, userRef, type WsData } from "../db";
+import { HttpError, del, forbidden, get, invalid, notFound, post, respond, s, type Ctx } from "../router";
 import { isRecord, nowIso, uuid } from "../util";
+import { connectableMailAccounts } from "./collab";
 import { aiOff, assertAiInstance, requireAiAdmin } from "./ai";
 import { botsOf } from "../bots";
 
@@ -77,7 +78,9 @@ export function agentSetup(ws: WsData): AgentSetup {
 
 // ─── Scopes and tools ───────────────────────────────────────────────────────
 
-export const OAUTH_SCOPES = ["tickets:read", "tickets:write", "contacts:read", "contacts:write", "kb:read", "kb:write", "wiki:read", "wiki:write", "settings:read"];
+export const OAUTH_SCOPES = ["tickets:read", "tickets:write", "contacts:read", "contacts:write", "kb:read", "kb:write", "wiki:read", "wiki:write", "settings:read", "collab:draft", "collab:organize", "collab:send"];
+
+const isMail = (scope: string) => scope.startsWith("collab:");
 
 /** oauthgrant.ForRole: viewers read, agents and up also write. */
 export function scopesForRole(role: Role): string[] {
@@ -122,7 +125,7 @@ const TOOLS: AIClientTool[] = [
 type MockRequest = Omit<OAuthRequest, "workspaces"> & { status: "pending" | "answered"; redirect: string };
 
 const requests = new Map<string, MockRequest>();
-/** Connected clients per workspace id; ws[0] starts with one so the list isn't empty. */
+/** Connected clients per workspace id; ws[0] starts with a teammate's, so the settings list isn't empty. */
 const connections = new Map<string, (AIClientConnection & { user_id: string })[]>();
 
 function connectionsOf(ws: WsData) {
@@ -131,13 +134,15 @@ function connectionsOf(ws: WsData) {
     list = [];
     if (ws === db.workspaces[0]) {
       const at = new Date(Date.now() - 2 * 3600_000).toISOString();
+      const teammate = ws.members.find((m) => m.user_id !== db.meId)?.user_id ?? db.meId;
       list.push({
         id: uuid(),
         client: { name: "Claude", uri: "https://claude.ai", redirect_host: "claude.ai", local: false },
-        user: userRef(db.meId)!,
-        user_id: db.meId,
-        mine: true,
+        user: userRef(teammate)!,
+        user_id: teammate,
+        mine: false,
         scopes: ["tickets:read", "tickets:write", "contacts:read", "kb:read"],
+        mail_accounts: [],
         created_at: new Date(Date.now() - 9 * 86400_000).toISOString(),
         last_used_at: at,
       });
@@ -149,6 +154,14 @@ function connectionsOf(ws: WsData) {
 
 function roleIn(ws: WsData): Role | null {
   return ws.members.find((m) => m.user_id === db.meId)?.role ?? null;
+}
+
+/** The accounts picked on the approval page, each one the person sees (collab.PickAccounts). */
+function pickedAccounts(ctx: Ctx, ws: WsData): ConnectableMailAccount[] {
+  const ids: unknown[] = isRecord(ctx.body) && Array.isArray(ctx.body.mail_account_ids) ? ctx.body.mail_account_ids : [];
+  const picked = connectableMailAccounts(ws).filter((a) => ids.includes(a.id));
+  if (picked.length !== new Set(ids).size) throw notFound("Mail account");
+  return picked;
 }
 
 function audit(ws: WsData, action: string, id: string, data: Record<string, unknown>) {
@@ -179,13 +192,46 @@ function withWorkspaces(r: MockRequest): OAuthRequest {
   const workspaces = db.workspaces
     .map((ws) => ({ ws, role: roleIn(ws) }))
     .filter((x): x is { ws: WsData; role: Role } => x.role !== null)
-    .map(({ ws, role }) => ({ id: ws.workspace.id, name: ws.workspace.name, role, scopes: r.scopes.filter((s) => scopesForRole(role).includes(s)) }));
+    .map(({ ws, role }) => {
+      const allowed = r.scopes.filter((s) => scopesForRole(role).includes(s));
+      const mail_accounts = allowed.some(isMail) ? connectableMailAccounts(ws) : [];
+      return { id: ws.workspace.id, name: ws.workspace.name, role, scopes: allowed.filter((s) => !isMail(s) || mail_accounts.length > 0), mail_accounts };
+    });
   return { ...rest, workspaces };
+}
+
+/**
+ * Stands in for the agent someone pasted the prompt into: when the app asks for the
+ * connections every few seconds, as it does while it waits, Codex joins after a while.
+ */
+const polls = { last: 0, steady: 0 };
+function agentJoins(ws: WsData) {
+  const gap = Date.now() - polls.last;
+  polls.last = Date.now();
+  polls.steady = gap > 2000 && gap < 4500 ? polls.steady + 1 : 0;
+  if (polls.steady < 3) return;
+  polls.steady = 0;
+  const list = connectionsOf(ws);
+  if (list.some((c) => c.user_id === db.meId && c.client.name === "Codex")) return;
+  const now = nowIso();
+  list.unshift({ id: uuid(), client: { name: "Codex", uri: "https://openai.com/codex", redirect_host: "localhost", local: true }, user: userRef(db.meId)!, user_id: db.meId, mine: true, scopes: OAUTH_SCOPES.filter((x) => !isMail(x)), mail_accounts: [], created_at: now, last_used_at: now });
+}
+
+/** Requests of agents for a key, by code. Any code opens one from Claude Code; GONE-GONE has ended. */
+const agentRequests = new Map<string, { answered: boolean; expires_at: string }>();
+
+function agentRequest(ctx: Ctx) {
+  const code = s(ctx, "code") ?? "";
+  const r = agentRequests.get(code) ?? { answered: false, expires_at: new Date(Date.now() + 10 * 60_000).toISOString() };
+  agentRequests.set(code, r);
+  if (code === "GONE-GONE" || r.answered) throw new HttpError(410, "request_expired", "This request has expired or was already answered. Ask your agent to start again.");
+  return { code, r };
 }
 
 /** For tests: forget requests and connections. */
 export function resetAiClients() {
   requests.clear();
+  agentRequests.clear();
   connections.clear();
 }
 
@@ -206,10 +252,11 @@ export function registerAiClients() {
   get("/v1/ai-clients/connections", (ctx) => {
     const role = roleIn(ctx.ws);
     if (!role) throw forbidden();
+    agentJoins(ctx.ws);
     const all = role === "owner" || role === "admin";
     const data = connectionsOf(ctx.ws)
       .filter((c) => all || c.user_id === db.meId)
-      .map(({ user_id, ...c }) => ({ ...c, mine: user_id === db.meId }));
+      .map(({ user_id, ...c }) => ({ ...c, mine: user_id === db.meId, mail_accounts: user_id === db.meId ? c.mail_accounts : [] }));
     return { data };
   });
 
@@ -223,6 +270,29 @@ export function registerAiClients() {
     return respond(204);
   });
 
+  post("/v1/agent-requests/lookup", (ctx) => {
+    const { code, r } = agentRequest(ctx);
+    const workspaces = db.workspaces
+      .map((ws) => ({ ws, role: roleIn(ws) }))
+      .filter((x): x is { ws: WsData; role: Role } => x.role !== null)
+      .map(({ ws, role }) => ({ id: ws.workspace.id, name: ws.workspace.name, role, can_approve: role === "owner" || role === "admin", mail_accounts: role === "owner" || role === "admin" ? connectableMailAccounts(ws) : [] }));
+    const out: AgentRequest = { user_code: code, client_name: "Claude Code", email: me().email, ip: "84.152.33.17", scopes: [...OAUTH_SCOPES], workspaces, expires_at: r.expires_at };
+    return respond(200, out);
+  });
+  post("/v1/agent-requests/approve", (ctx) => {
+    const role = roleIn(ctx.ws);
+    if (role !== "owner" && role !== "admin") throw forbidden("Only admins can approve an agent.");
+    const { code, r } = agentRequest(ctx);
+    pickedAccounts(ctx, ctx.ws);
+    r.answered = true;
+    ctx.ws.audit.unshift({ id: uuid(), actor: { type: "user", user: userRef(db.meId), api_key_id: null }, action: "agent.approved", entity_type: "agent_request", entity_id: uuid(), data: { client: "Claude Code", code }, ip: "84.152.33.17", created_at: nowIso() });
+    return respond(204);
+  });
+  post("/v1/agent-requests/deny", (ctx) => {
+    agentRequest(ctx).r.answered = true;
+    return respond(204);
+  });
+
   get("/v1/oauth/requests/:id", (ctx) => withWorkspaces(requestFor(ctx.params.id)));
 
   post("/v1/oauth/requests/:id/approve", (ctx) => {
@@ -231,12 +301,13 @@ export function registerAiClients() {
     const ws = db.workspaces.find((w) => w.workspace.id === wid);
     const role = ws ? roleIn(ws) : null;
     if (!ws || !role) throw invalid("Choose a workspace you're a member of.");
-    const scopes = r.scopes.filter((s) => scopesForRole(role).includes(s));
+    const mail_accounts = pickedAccounts(ctx, ws);
+    const scopes = r.scopes.filter((s) => scopesForRole(role).includes(s) && (!isMail(s) || mail_accounts.length > 0));
     if (!scopes.length) throw forbidden("Your role in this workspace can't use any of the scopes this app asked for.");
     r.status = "answered";
     const list = connectionsOf(ws).filter((c) => !(c.user_id === db.meId && c.client.name === r.client.name));
     const now = nowIso();
-    const conn = { id: uuid(), client: r.client, user: userRef(db.meId)!, user_id: db.meId, mine: true, scopes, created_at: now, last_used_at: now };
+    const conn = { id: uuid(), client: r.client, user: userRef(db.meId)!, user_id: db.meId, mine: true, scopes, mail_accounts, created_at: now, last_used_at: now };
     connections.set(ws.workspace.id, [conn, ...list]);
     audit(ws, "oauth.grant_created", conn.id, { client: r.client.name, scopes });
     return respond(200, { redirect_to: `${r.redirect}?code=mock_${uuid().slice(0, 8)}` });

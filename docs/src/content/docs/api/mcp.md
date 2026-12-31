@@ -10,6 +10,8 @@ There are two ways to connect:
 - **Sign in with OAuth.** Clients with connectors (the Claude apps, ChatGPT) only need the server URL. You sign in to opendesk, choose a workspace and approve. The client acts as you, with your role.
 - **An API key.** Clients that send a header (Claude Code, Cursor, VS Code, scripts) use a key with the scopes you choose.
 
+The quickest way is to let your agent do it: see [Copy a prompt for your agent](#copy-a-prompt-for-your-agent).
+
 **Settings → AI clients** in opendesk shows the server URL, copyable setup for each client, the tools offered and the clients you have connected.
 
 | Where | Endpoint |
@@ -19,6 +21,14 @@ There are two ways to connect:
 
 The server speaks MCP over Streamable HTTP. Each request stands alone, so there is no session to keep alive.
 
+## Copy a prompt for your agent
+
+Click **Connect an agent** at the top of opendesk, copy the prompt and paste it into Claude Code, Codex, Cursor or any other agent. It adds the MCP server, opens the sign-in page for you to approve, then tells you how many tickets are waiting. The prompt holds no key, so it is safe to paste.
+
+No account yet? The sign-in page has a prompt too. Your agent asks for your email address, you read it the 6-digit code you are emailed, and it opens your account and workspace. If the address already has an account, you get a link instead, and a workspace admin approves the agent there and ticks any mail accounts it may work in.
+
+Agents follow the guide at `https://api.opendesk.sh/auth.md` (self-hosted: `https://<your-domain>/auth.md`). A key made this way works for a year. Delete it in **Settings → API keys** to cut the agent off at once.
+
 ## Connect with OAuth
 
 Add opendesk as a custom connector with the URL `https://api.opendesk.sh/mcp` (self-hosted: `https://<your-domain>/mcp`). No key, no bridge.
@@ -26,15 +36,16 @@ Add opendesk as a custom connector with the URL `https://api.opendesk.sh/mcp` (s
 - **Claude** (claude.ai and the desktop app): **Settings → Connectors → Add custom connector**, paste the URL, then **Connect**.
 - **ChatGPT**: add a connector (developer mode) with the same URL and OAuth authentication.
 
-The client opens opendesk in your browser. Sign in if you are not, pick the workspace, check what the app asks for and approve. You return to the client, connected.
+The client opens opendesk in your browser. Sign in if you are not, pick the workspace, check what the app asks for, tick the mail accounts it may work in and approve. You return to the client, connected.
 
 What it can do:
 
 - The app gets the access you approve, never more than your role allows: viewers read only; agents and up can also reply, update tickets and contacts, and draft articles. If your role changes, the connection follows at once.
+- In [Mail](/guides/collab/), it works only in the accounts you tick: it reads them, saves drafts, archives and moves mail, and [sends a draft after you say yes](#send-a-draft). Tick none and it gets no mail.
 - It never gets settings writes, and it can't reach your account (password, sessions, two-factor).
 - Everything it does shows up in opendesk as done by you.
 
-Disconnect it any time in **Settings → AI clients**. Admins see every member's connections and can disconnect any of them. Removing a member from the workspace, or changing or resetting your password, disconnects their clients too.
+**Settings → AI clients** shows the mail accounts you picked. To change them, connect the app again. Disconnect it any time there. Admins see every member's connections and can disconnect any of them. Removing a member from the workspace, or changing or resetting your password, disconnects their clients too.
 
 For client developers: opendesk follows the MCP authorization spec. `401` responses from `/mcp` carry `WWW-Authenticate: Bearer resource_metadata="https://api.opendesk.sh/.well-known/oauth-protected-resource/mcp"`. The authorization server metadata is at `/.well-known/oauth-authorization-server` and supports dynamic client registration (`/oauth/register`; redirect URIs must be `https`, or `http` on `127.0.0.1`, `localhost` or `[::1]`), the authorization code flow with PKCE (`S256` only), the `resource` parameter, refresh token rotation and revocation (`/oauth/revoke`). Access tokens last an hour; refresh tokens rotate on every use, and a refresh token used twice ends the connection.
 
@@ -182,9 +193,40 @@ Give each contact and company the id your own system uses as its `external_id`. 
 
 Creating a contact whose email or `external_id` another contact already has, or a company whose domain or `external_id` is taken, fails with `already_exists` and returns that record as `existing`, so the client can update it. Pass `if_exists: "update"` to update it in the same call. Updates never drop labels or field values you did not name. Deleting, merging and blocking contacts stay in the app (or the API bridge, with the same permissions).
 
+### Forward a message
+
+With `collab:draft`, read the conversation with `get_collab_conversation` to choose a message, then call `draft_collab_forward`:
+
+```json
+{
+  "conversation": "<conversation id>",
+  "message_id": "<message id>",
+  "to": ["review@example.com"],
+  "body": "Please review."
+}
+```
+
+The recipients and your introduction are optional. The draft holds the original message with its files, in a new conversation under Drafts. Nothing is sent.
+
+### Send a draft
+
+With `collab:send`, your AI app can send a draft for you. It always asks you first: your app shows the sender, every recipient, the subject, the files, the links and the text, and the email goes out only when you say yes. You don't have to open opendesk.
+
+1. Tick your mail accounts when you [connect the app](#connect-with-oauth). For an API key, choose **Send mail, asking you first** in **Settings → API keys** and select the accounts it may send from. No preset includes it, and it gives no permission to read or write mail, so most keys also need `collab:draft`.
+2. Ask your AI app to send the draft. It calls `send_collab_draft` with the `draft_id` and `draft_version` from the draft tool.
+3. Check the email your app shows you, and accept or decline.
+
+The answer counts for the version you saw, for 15 minutes. If the draft changes, you are asked again.
+
+Asking works in apps that support MCP elicitation on protocol version 2026-07-28. In any other app the tool sends nothing and returns a link to the draft in Mail, where you press **Send**.
+
+Your AI app is what shows the question and passes on your answer, so give `collab:send` only to an app you trust, and don't let it accept questions by itself.
+
+If the mail provider doesn't confirm a send, the tool returns `outcome: "unknown"`. The email may have gone out, so check Sent before you save a new version. The provider's size limits apply: send large Microsoft drafts from Mail.
+
 ### Organize OpenDesk Mail
 
-Enable `collab:organize` in **Settings → API keys** and select the mail accounts the key may organize. Presets leave it off. Its access follows the key creator's current role and account visibility. You can give a key this scope independently of `collab:draft`.
+An app you connected with a sign-in organizes the mail accounts you ticked. For an API key, enable `collab:organize` in **Settings → API keys** and select the mail accounts the key may organize. Presets leave it off. Its access follows the key creator's current role and account visibility. You can give a key this scope independently of `collab:draft`.
 
 - `list_collab_organization_accounts` lists the selected accounts the creator can still see.
 - `list_collab_conversations` and `get_collab_conversation` can find and read conversations on these accounts with an organization-only key.

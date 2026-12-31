@@ -165,6 +165,10 @@
       "error": "Impossible de changer le bot de la clé"
     },
     "notes": "Ajouter des notes",
+    "draft": "Préparer des réponses et des transferts",
+    "draftHint": "La clé lit et rédige des brouillons uniquement dans ces comptes. Ils ont été choisis lors de la connexion de l’agent.",
+    "send": "Envoyer des e-mails après votre accord",
+    "sendHint": "Choisissez les comptes autorisés pour l’envoi. Votre application d’IA vous montre chaque e-mail et ne l’envoie qu’après votre accord.",
     "organize": {
       "label": "Trier les e-mails",
       "accounts": "Comptes de messagerie",
@@ -201,6 +205,7 @@
         "read": "lecture seule",
         "subscribe": "événements en direct (abonnement)",
         "draft": "brouillons en votre nom",
+        "send": "envoie des e-mails après votre accord",
         "organize": "trie les e-mails",
         "notes": "ajoute des notes internes",
         "draftOrganize": "rédige des brouillons et trie les e-mails"
@@ -208,6 +213,7 @@
       "word": {
         "subscribe": "abonnement",
         "draft": "brouillons",
+        "send": "envoi",
         "organize": "tri",
         "notes": "ajout de notes",
         "draftOrganize": "brouillons et tri"
@@ -540,6 +546,8 @@
     "introPlaceholder": "Posez-nous vos questions. Nous vous répondrons ici et par e-mail si vous laissez une adresse.",
     "chatWelcome": "Texte d’accueil dans un nouveau chat",
     "chatWelcomeHint": "Afficher le message d’accueil et l’introduction en haut d’un nouveau chat. Sinon, le chat s’ouvre vide.",
+    "talkToPerson": "Bouton « Parler à une personne »",
+    "talkToPersonHint": "S’affiche sous les réponses de l’agent IA pour que le visiteur puisse confier le chat à votre équipe. Sinon, les visiteurs peuvent toujours demander une personne avec leurs propres mots.",
     "languages": "Langues",
     "languagesHint": "Écrivez les textes du widget dans d’autres langues. Chaque visiteur voit les textes dans sa langue, et les textes par défaut dans toute autre langue.",
     "languageDefault": "Par défaut",
