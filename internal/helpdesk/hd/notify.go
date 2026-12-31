@@ -37,7 +37,8 @@ const (
 	// draft (contracts/api.md "Reply drafts"); data {reason}, the draft's send_error.
 	NotifyScheduledReplyFailed = "scheduled_reply_failed"
 	// NotifyReplyNotDelivered: a reply the member wrote, or one on a ticket assigned to them,
-	// bounced or could not be sent (contracts/api.md "Notifications"); data {message_id, to, reason}.
+	// bounced or could not be sent (contracts/api.md "Notifications"); data {message_id, to, reason,
+	// unconfirmed?}: with unconfirmed, the sending service never said whether it took the reply.
 	NotifyReplyNotDelivered = "reply_not_delivered"
 )
 

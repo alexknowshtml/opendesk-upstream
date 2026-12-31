@@ -526,6 +526,14 @@ func describe(n Note) copyOf {
 			intro: []string{scheduledReplyReason(str(n.Data, "reason")), "It is back in your reply box as a draft, with its words and files."},
 			meta:  "Kept as your draft", cta: "Open opendesk", subjectTail: true}
 	case "reply_not_delivered":
+		if b, _ := n.Data["unconfirmed"].(bool); b {
+			intro := []string{"It may not have reached " + or(clip(str(n.Data, "to"), 80), "the customer") + "."}
+			if why := clip(str(n.Data, "reason"), 400); why != "" {
+				intro = append(intro, why)
+			}
+			return copyOf{title: "A reply was not confirmed", subject: "A reply was not confirmed on", heading: "A reply was not confirmed",
+				intro: intro, meta: "Not confirmed"}
+		}
 		intro := []string{"It did not reach " + or(clip(str(n.Data, "to"), 80), "the customer") + "."}
 		if why := clip(str(n.Data, "reason"), 400); why != "" {
 			intro = append(intro, why)

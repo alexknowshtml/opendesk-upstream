@@ -125,6 +125,7 @@
       "sla": "Porušení SLA",
       "scheduledReplyFailed": "Vaše naplánovaná odpověď nebyla odeslána",
       "replyNotDelivered": "Odpověď nebyla doručena",
+      "replyUnconfirmed": "Odpověď nebyla potvrzena a možná nedorazila",
       "handoff": "Žádost o spojení s člověkem: {{who}}",
       "handoffAnon": "Zákazník požádal o kontakt s člověkem",
       "other": "Oznámení",

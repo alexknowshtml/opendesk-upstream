@@ -121,6 +121,7 @@
       "sla": "חריגה מה־SLA",
       "scheduledReplyFailed": "התשובה שתזמנת לא נשלחה",
       "replyNotDelivered": "תשובה לא נמסרה",
+      "replyUnconfirmed": "תשובה לא אושרה וייתכן שלא הגיעה",
       "handoff": "{{who}} ביקש לדבר עם נציג אנושי",
       "handoffAnon": "לקוח ביקש לדבר עם נציג אנושי",
       "other": "התראה",

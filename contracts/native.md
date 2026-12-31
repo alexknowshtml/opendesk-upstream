@@ -243,7 +243,9 @@ in its transaction. The `core` worker loads the notification, sends nothing when
 `push` channel for its type is off in that workspace or notifications are paused
 (`contracts/api.md` "Notification preferences and emails"), skips devices that muted its type
 (a device's `muted_types` mutes that phone only, on top of the channel), computes the badge
-(unread notifications across the user's workspaces) and sends one alert per device:
+(unread notifications across the user's workspaces) and sends one alert per device (a
+`reply_not_delivered` with `unconfirmed` sends a badge update instead: the type's text would say more
+than is known):
 
 ```jsonc
 { "aps": { "alert": { "title-loc-key": "push.<type>.title", "loc-key": "push.<type>.body", "loc-args": ["1234"] },

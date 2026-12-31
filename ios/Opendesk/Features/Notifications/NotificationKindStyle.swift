@@ -24,6 +24,7 @@ enum NotificationStyle {
             default: return .red
             }
         }
+        if notification.kind == .replyNotDelivered, notification.data["unconfirmed"]?.bool == true { return .amber }
         return tone(for: notification.type)
     }
 

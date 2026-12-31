@@ -117,6 +117,7 @@
       "sla": "SLA non respecté",
       "scheduledReplyFailed": "Votre réponse programmée n’a pas été envoyée",
       "replyNotDelivered": "Une réponse n’a pas été remise",
+      "replyUnconfirmed": "Une réponse n’a pas été confirmée et n’est peut-être pas arrivée",
       "handoff": "{{who}} a demandé à parler à une personne",
       "handoffAnon": "Un client a demandé à parler à une personne",
       "other": "Notification",

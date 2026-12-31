@@ -49,10 +49,11 @@ const kind: Record<Notification["type"], { icon: React.ReactNode; tone: Tone }> 
   wiki_reminder: { icon: <AlarmClock />, tone: "amber" },
 };
 
-/** A notification's icon and hue; an import that stopped or waits for credentials is not green. */
+/** A notification's icon and hue; an import that stopped or waits for credentials is not green, a reply nobody confirmed is not red. */
 function kindOf(n: Notification): { icon: React.ReactNode; tone: Tone } {
   const k = kind[n.type] ?? { icon: <Bell />, tone: "gray" as Tone };
   if (n.type === "import_finished" && n.data.status !== "completed") return { ...k, tone: n.data.status === "needs_credentials" ? "amber" : "red" };
+  if (n.type === "reply_not_delivered" && n.data.unconfirmed === true) return { ...k, tone: "amber" };
   return k;
 }
 
@@ -141,7 +142,7 @@ export function describe(n: Notification, t: TFunction<"shell">): string {
     case "scheduled_reply_failed":
       return t("notifications.type.scheduledReplyFailed");
     case "reply_not_delivered":
-      return t("notifications.type.replyNotDelivered");
+      return n.data.unconfirmed === true ? t("notifications.type.replyUnconfirmed") : t("notifications.type.replyNotDelivered");
     case "ai_handoff":
       return contact ? t("notifications.type.handoff", { who: contact }) : t("notifications.type.handoffAnon");
     case "ai_cap_reached":

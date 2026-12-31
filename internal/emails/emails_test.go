@@ -70,6 +70,14 @@ func TestNotificationSubjects(t *testing.T) {
 	if plain.Subject != "Sam replied on #7: Hi" || plain.FromName != "" || plain.Headers["References"] != ref || plain.Headers["In-Reply-To"] != "" {
 		t.Errorf("default threading: %q %q %v", plain.FromName, plain.Subject, plain.Headers)
 	}
+	undelivered := Note{Type: "reply_not_delivered", TicketID: &tid, TicketNumber: 7, TicketSubject: "Hi", Data: map[string]any{"to": "sam@example.com", "reason": "Why."}}
+	if got := one(undelivered); got != "A reply was not delivered | #7: Hi" {
+		t.Errorf("reply not delivered: %q", got)
+	}
+	undelivered.Data["unconfirmed"] = true
+	if got := one(undelivered); got != "A reply was not confirmed | #7: Hi" {
+		t.Errorf("reply not confirmed: %q", got)
+	}
 	if got := one(Note{Type: "ai_balance_out", Data: map[string]any{"remaining_usd": 0.0}}); got != "Your AI balance is used up in Margin" {
 		t.Errorf("billing: %q", got)
 	}

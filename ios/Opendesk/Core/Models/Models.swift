@@ -1314,7 +1314,8 @@ struct AppNotification: Codable, Hashable, Sendable, Identifiable {
         case .customerReplied: return (data["contact"]?["name"]?.string).map { "\($0) replied" } ?? "The customer replied"
         case .slaBreached: return "SLA breached"
         case .scheduledReplyFailed: return "Your scheduled reply was not sent"
-        case .replyNotDelivered: return "A reply was not delivered"
+        case .replyNotDelivered:
+            return data["unconfirmed"]?.bool == true ? "A reply was not confirmed and may not have arrived" : "A reply was not delivered"
         case .aiHandoff:
             return (data["contact"]?["name"]?.string).map { "\($0) asked for a person" } ?? "A customer asked for a person"
         case .aiCapReached: return "Ollie reached this month's agent spending cap"

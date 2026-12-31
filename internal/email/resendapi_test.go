@@ -154,8 +154,8 @@ func resendReply(t *testing.T) (w *world, srv *fakeResend, m *mailboxRow, mid uu
 	return w, srv, m, w.agentReply(w.messageFor(in).TicketID, "Hi", "")
 }
 
-// wantUnconfirmed checks a reply Resend may have is not called failed, nor its author told
-// that it was not delivered.
+// wantUnconfirmed checks a reply Resend may have is not called failed: its author is told once
+// that it is not confirmed, and the ticket is not opened again.
 func wantUnconfirmed(t *testing.T, w *world, mid uuid.UUID) {
 	t.Helper()
 	got := w.message(mid)
@@ -165,8 +165,13 @@ func wantUnconfirmed(t *testing.T, w *world, mid uuid.UUID) {
 	if w.count(`SELECT count(*) FROM messages WHERE id = $1 AND delivery_meta = '{"unconfirmed": true}'`, mid) != 1 {
 		t.Fatal("not marked unconfirmed")
 	}
-	if n := w.count(`SELECT count(*) FROM notifications WHERE workspace_id = $1 AND type = 'reply_not_delivered'`, w.wid); n != 0 {
-		t.Fatalf("%d notices that the reply was not delivered", n)
+	notes := w.undeliveredNotes()
+	if len(notes) != 1 || notes[0].User != w.uid || notes[0].Data["unconfirmed"] != true ||
+		notes[0].Data["message_id"] != mid.String() || notes[0].Data["reason"] != domain.Unconfirmed {
+		t.Fatalf("notes %+v", notes)
+	}
+	if got := w.ticket(notes[0].Ticket).Status; got != domain.StatusPending || w.reopenedUndelivered(notes[0].Ticket) != 0 {
+		t.Fatalf("ticket %s, want it left pending", got)
 	}
 }
 
@@ -245,6 +250,7 @@ func TestResendChangedRetryIsNotFailed(t *testing.T) {
 	}
 	mustExec(t, w.d, `UPDATE mailboxes SET display_name = 'Renamed', name = 'Renamed' WHERE id = $1`, m.ID)
 	mustExec(t, w.d, `UPDATE messages SET body_html = '<p>Hi again</p>' WHERE id = $1`, mid)
+	mustExec(t, w.d, `UPDATE tickets SET status = 'pending' WHERE workspace_id = $1`, w.wid)
 	_ = w.s.sendMessage(w.ctx, w.wid, mid, false)
 	wantUnconfirmed(t, w, mid)
 	if calls, taken := srv.got(); len(calls) != 2 || taken != 1 {
@@ -276,6 +282,7 @@ func TestResendUnconfirmed(t *testing.T) {
 			if err := w.s.sendMessage(w.ctx, w.wid, mid, false); err == nil {
 				t.Fatal("want a retry")
 			}
+			mustExec(t, w.d, `UPDATE tickets SET status = 'pending' WHERE workspace_id = $1`, w.wid)
 			later.change(w, srv, m, mid)
 			_ = w.s.sendMessage(w.ctx, w.wid, mid, false)
 			wantUnconfirmed(t, w, mid)

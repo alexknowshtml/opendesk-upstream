@@ -602,6 +602,18 @@ func TestPushDirect(t *testing.T) {
 		t.Fatal("muted type pushed")
 	}
 
+	// A reply nobody confirmed: the type's words would say it did not arrive, so only the badge.
+	nid3, _ := e.notify(t, wid, uid, "reply_not_delivered")
+	if _, err := e.d.DB.Pool.Exec(context.Background(), `UPDATE notifications SET data = '{"unconfirmed": true}' WHERE id = $1`, nid3); err != nil {
+		t.Fatal(err)
+	}
+	if err := runPush(t, e, jobs.PushNotificationArgs{WorkspaceID: uuid.MustParse(wid), UserID: uuid.MustParse(uid), NotificationID: nid3}); err != nil {
+		t.Fatal(err)
+	}
+	if b := fake.last(); fake.count() != 2 || len(b) != 1 || b["aps"].(map[string]any)["alert"] != nil || b["aps"].(map[string]any)["badge"] == nil {
+		t.Fatalf("unconfirmed push = %v", b)
+	}
+
 	// Reading enqueues a badge update; a dropped token deletes the device.
 	if r := phone.do("POST", "/v1/notifications/read", map[string]any{"all": true}); r.Status != 204 {
 		t.Fatalf("read: %d", r.Status)

@@ -68,3 +68,11 @@ group("wiki notifications", () => {
     expect(describe(wiki("wiki_reminder", { page_id: "p1" }), t)).toBe("Your wiki reminder is due");
   });
 });
+
+group("reply_not_delivered notifications", () => {
+  const reply = (data: Record<string, unknown>): Notification => ({ ...joined(data), type: "reply_not_delivered" });
+  it("does not call a reply nobody confirmed undelivered", () => {
+    expect(describe(reply({ message_id: "m1" }), t)).toBe("A reply was not delivered");
+    expect(describe(reply({ message_id: "m1", unconfirmed: true }), t)).toBe("A reply was not confirmed and may not have arrived");
+  });
+});

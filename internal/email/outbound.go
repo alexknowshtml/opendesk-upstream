@@ -907,7 +907,7 @@ func (s *service) recordDelivery(ctx context.Context, wid, mid, ticketID uuid.UU
 		if tag.RowsAffected() == 0 {
 			return nil
 		}
-		if status == "failed" && detail != domain.DeletedBeforeSent {
+		if status == "failed" && detail != domain.DeletedBeforeSent || status == "sent" && detail != "" {
 			if err := replyNotDelivered(ctx, tx, wid, mid); err != nil {
 				return err
 			}
