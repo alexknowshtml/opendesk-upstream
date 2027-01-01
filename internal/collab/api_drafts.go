@@ -32,8 +32,8 @@ var errDraftsUnsupported = httpx.E(422, "drafts_unsupported", "This account cann
 
 // What an AI credential may not do with drafts ("AI drafts").
 var (
-	errAIDraftMode         = httpx.E(403, "ai_draft_reply_only", "An AI credential drafts replies to a conversation only (mode reply or reply_all).")
-	errAIDraftForwardFiles = httpx.E(403, "ai_draft_no_files", "An AI credential cannot forward files from the original message.")
+	errAIDraftMode         = httpx.E(403, "ai_draft_reply_only", "Choose a message to reply to or forward.")
+	errAIDraftForwardFiles = httpx.E(403, "ai_draft_no_files", "Only a forward can include the original files.")
 	errAIDraftNotOwn       = httpx.E(403, "ai_draft_not_own",
 		"This draft was not written by this API key, or a person has saved it since. Save a new draft instead.")
 )
@@ -86,6 +86,7 @@ type messageBody struct {
 
 func (s *service) registerDraftRoutes(api huma.API) {
 	s.registerTyping(api)
+	s.registerClientSends(api)
 	collabOp(api, huma.Operation{OperationID: "upload-collab-draft-attachment", Method: http.MethodPost, Path: "/v1/collab/draft-attachments",
 		Summary: "Upload a file for an AI reply draft", DefaultStatus: http.StatusCreated, MaxBodyBytes: hd.MaxAttachmentUploadBody,
 		Middlewares: huma.Middlewares{hd.LimitAttachmentUploadBody(api)}},
@@ -117,11 +118,11 @@ func (s *service) registerDraftRoutes(api huma.API) {
 			}
 			b := in.Body
 			if viaAIClient(p) {
-				// An AI client answers a conversation, attaching only its own uploads.
-				if b.Mode != ModeReply && b.Mode != ModeReplyAll {
+				// An AI client always starts from a visible message.
+				if b.Mode != ModeReply && b.Mode != ModeReplyAll && b.Mode != ModeForward {
 					return nil, errAIDraftMode
 				}
-				if b.ForwardAttachments {
+				if b.ForwardAttachments && b.Mode != ModeForward {
 					return nil, errAIDraftForwardFiles
 				}
 			} else if b.AINote != "" {
@@ -143,7 +144,13 @@ func (s *service) registerDraftRoutes(api huma.API) {
 				return nil, err
 			}
 			body := b.BodyHTML
-			if viaAIClient(p) && quoteWanted(b.IncludeQuote) && savedReplyQuote(body) == "" {
+			if viaAIClient(p) && b.Mode == ModeForward {
+				if t.orig.Draft || b.AINote != "" {
+					return nil, httpx.Validation("Choose a non-draft message and leave out ai_note for a forward.")
+				}
+				body += originalQuote(t.orig, true)
+				b.ForwardAttachments = true
+			} else if viaAIClient(p) && quoteWanted(b.IncludeQuote) && savedReplyQuote(body) == "" {
 				body += replyQuote(t.orig)
 			}
 			var threadID *uuid.UUID
@@ -279,6 +286,14 @@ func (s *service) registerDraftRoutes(api huma.API) {
 				return nil, err
 			}
 			defer unlock()
+			// A provider timeout can leave the attempted revision open in another composer.
+			attempted, err := s.sendAttempted(ctx, m)
+			if err != nil {
+				return nil, httpx.Wrap(err)
+			}
+			if attempted {
+				return nil, errSendAttempted
+			}
 			snoozeUntil, err := sendSnoozeTime(a, in.SnoozeUntil)
 			if err != nil {
 				return nil, err
@@ -421,6 +436,8 @@ func (s *service) loadDraft(ctx context.Context, p *auth.Principal, rawID string
 // draftLockWait leaves time to return a busy response within the HTTP request deadline.
 const draftLockWait = 20 * time.Second
 
+var errDraftChanged = httpx.E(409, "draft_changed", "This draft has changed. Review the saved draft before continuing.")
+
 var errDraftBusy = httpx.E(409, "draft_busy", "This draft is being changed by someone else. Try again in a moment.")
 
 // lockDraft is loadDraft for a change: saves, sends and discards of one draft run one at
@@ -459,7 +476,7 @@ func (s *service) lockDraft(ctx context.Context, p *auth.Principal, rawID, versi
 	}
 	m, a, t, err := s.loadDraft(ctx, p, rawID)
 	if err == nil && version != "" && version != draftVersion(m.CreatedAt) {
-		err = httpx.E(409, "draft_changed", "This draft has changed. Review the saved draft before continuing.")
+		err = errDraftChanged
 	}
 	if err == nil && replyAfter != "" {
 		err = guardReply(ctx, tx, p.WorkspaceID, t.ID, replyAfter)
@@ -498,7 +515,7 @@ func (s *service) saveDraft(ctx context.Context, p *auth.Principal, t target, dr
 		return uuid.Nil, nil, err
 	}
 	defer prov.Close()
-	d := draftSave{Raw: out.Raw, ThreadRemoteID: threadRemote, MessageID: out.MessageID,
+	d := draftSave{Raw: out.Raw, Message: out.Message, ThreadRemoteID: threadRemote, MessageID: out.MessageID,
 		Fields: &draftFields{Subject: out.Subject, HTML: out.HTML, To: out.To, Cc: out.Cc, Bcc: out.Bcc,
 			Files: out.HasFiles || (draft != nil && len(draft.Attachments) > 0)}}
 	if draft != nil {

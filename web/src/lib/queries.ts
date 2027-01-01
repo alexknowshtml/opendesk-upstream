@@ -69,6 +69,7 @@ export const qk = {
   get workspace() {
     return w(["workspace"] as const);
   },
+  email: ["me", "email"] as const,
   sessions: ["me", "sessions"] as const,
   get counts() {
     return w(["tickets", "counts"] as const);
@@ -106,6 +107,9 @@ export const qk = {
   company: (id: string) => w(["companies", "detail", id] as const),
   get tags() {
     return w(["tags"] as const);
+  },
+  get ticketStatuses() {
+    return w(["ticket-statuses"] as const);
   },
   get tagGroups() {
     return w(["tag-groups"] as const);
@@ -334,6 +338,7 @@ export const qk = {
     return w(["ai-clients", "connections"] as const);
   },
   oauthRequest: (id: string) => ["oauth", "request", id] as const,
+  agentRequest: (code: string) => ["agent-request", code] as const,
   get mcpServers() {
     return w(["ai", "mcp-servers"] as const);
   },
@@ -415,6 +420,12 @@ export const qk = {
   mailMessageSource: (id: string) => w(["collabMessageSource", id] as const),
 };
 
+/** The newest rows, then the unread ones older than them. */
+export function withOlderUnread<R extends { id: string }>(newest: R[], unread: R[]): R[] {
+  const known = new Set(newest.map((n) => n.id));
+  return [...newest, ...unread.filter((n) => !known.has(n.id))];
+}
+
 const list = <R>(key: readonly unknown[], fn: () => Promise<R[] | Page<R> | { data: R[] }>, opts: { staleTime?: number } = {}) =>
   queryOptions({ queryKey: key, queryFn: async () => rows(await fn()), ...opts });
 
@@ -436,7 +447,7 @@ async function bothAreas<R extends object>(fn: (area: WikiArea) => Promise<{ dat
 }
 
 /** A workspace with Tickets off has no tickets to count. */
-const NO_TICKET_COUNTS: TicketCounts = { unassigned: 0, mine: 0, open: 0, pending: 0, on_hold: 0, solved: 0, spam: 0, views: {} };
+const NO_TICKET_COUNTS: TicketCounts = { unassigned: 0, mine: 0, open: 0, new: 0, in_progress: 0, pending: 0, on_hold: 0, solved: 0, spam: 0, views: {} };
 
 async function allPages<R>(fn: (q: { limit: number; cursor: string | null }) => Promise<Page<R>>) {
   const all: R[] = [];
@@ -468,6 +479,8 @@ export const q = {
   /** The workspace's starter Space, or null (another workspace's with inWorkspace). */
   starter: () => queryOptions({ queryKey: qk.starter, queryFn: async () => normalizeSpace((await api.starterSpace.get())?.space), staleTime: 60_000 }),
   workspace: () => queryOptions({ queryKey: qk.workspace, queryFn: api.workspaces.current }),
+  /** The account's sign-in email and the one waiting to be confirmed. */
+  email: () => queryOptions({ queryKey: qk.email, queryFn: api.me.email }),
   sessions: () => list(qk.sessions, api.me.sessions),
   /** Sidebar ticket counts: all zero while the workspace has Tickets off, which the API answers with feature_disabled. */
   counts: () =>
@@ -518,6 +531,7 @@ export const q = {
     }),
   company: (id: string) => queryOptions({ queryKey: qk.company(id), queryFn: () => api.companies.get(id) }),
   tags: () => list(qk.tags, () => api.tags.list()),
+  ticketStatuses: () => list(qk.ticketStatuses, () => api.ticketStatuses.list()),
   tagGroups: () => list(qk.tagGroups, () => api.tagGroups.list()),
   customFields: () => list(qk.customFields, () => api.customFields.list()),
   /** Every saved reply, page after page: the composer's menu and Settings search the whole list in the browser. */
@@ -591,7 +605,12 @@ export const q = {
       initialPageParam: null as string | null,
       getNextPageParam: (last) => last.next_cursor,
     }),
-  notifications: () => list(qk.notifications, () => api.notifications.list({ limit: 50 })),
+  // The newest, and every unread one however old: the bell's count is then the server's, as the phone's badge is.
+  notifications: () =>
+    list(qk.notifications, async () => {
+      const [newest, unread] = await Promise.all([api.notifications.list({ limit: 50 }), api.notifications.list({ unread: true, limit: 100 })]);
+      return withOlderUnread(newest.data, unread.data);
+    }),
   notificationPreferences: () => queryOptions({ queryKey: qk.notificationPreferences, queryFn: api.notifications.preferences }),
   assistantPeer: () => queryOptions({ queryKey: qk.assistantPeer, queryFn: api.assistantPeer.get, retry: false }),
   assistantPeerAsks: () =>
@@ -602,8 +621,9 @@ export const q = {
       getNextPageParam: (last) => last.next_cursor,
     }),
   kbCollections: () => list(qk.kbCollections, () => api.kb.collections.list({ limit: 100 })),
+  // Every page: the knowledge base counts and lists all of them. A search (q) answers with one.
   kbArticles: (query: { collection_id?: string; status?: "draft" | "published"; q?: string; for_brand_id?: string }) =>
-    list(qk.kbArticles(query), () => api.kb.articles.search({ ...query, limit: 100 })),
+    queryOptions({ queryKey: qk.kbArticles(query), queryFn: () => allPages((page) => api.kb.articles.search({ ...query, ...page })) }),
   kbArticle: (id: string) => queryOptions({ queryKey: qk.kbArticle(id), queryFn: () => api.kb.articles.get(id) }),
   changelogEntries: (query: ChangelogFilters) =>
     infiniteQueryOptions({
@@ -654,6 +674,7 @@ export const q = {
   aiClientServer: () => queryOptions({ queryKey: qk.aiClientServer, queryFn: api.aiClients.server, staleTime: 5 * 60_000 }),
   aiClientConnections: () => list(qk.aiClientConnections, api.aiClients.connections),
   oauthRequest: (id: string) => queryOptions({ queryKey: qk.oauthRequest(id), queryFn: () => api.oauth.request(id), retry: false, staleTime: Infinity }),
+  agentRequest: (code: string) => queryOptions({ queryKey: qk.agentRequest(code), queryFn: () => api.agentRequests.lookup(code), retry: false, staleTime: Infinity }),
   mcpServers: () => list(qk.mcpServers, () => api.ai.mcp.list()),
   knowledge: () => list(qk.knowledge, () => api.ai.knowledge.list()),
   procedures: () => list(qk.procedures, () => api.ai.procedures.list()),

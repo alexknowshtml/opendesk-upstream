@@ -141,6 +141,9 @@
       "sharedHint": "Wenn ein Teammitglied eine Unterhaltung oder ein Konto mit dir teilt, erscheint es hier.",
       "assigned": "Dir ist nichts zugewiesen",
       "assignedHint": "Unterhaltungen, die dir Teammitglieder zuweisen, erscheinen hier.",
+      "assignedOpen": "Nichts mehr zu tun",
+      "assignedOpenHint": "Offene Unterhaltungen, die dir zugewiesen sind, erscheinen hier. Erledigte findest du unter „Alle“.",
+      "assigneeHint": "Wähle unter „Zugewiesen an“ die Option „Alle“, um die übrigen Unterhaltungen zu sehen.",
       "mentions": "Keine Erwähnungen",
       "mentionsHint": "Unterhaltungen, in denen dich jemand aus dem Team erwähnt oder auf deinen Kommentar antwortet, erscheinen hier, bis du sie entfernst.",
       "aiReview": "Keine KI-Entwürfe zu prüfen",
@@ -182,7 +185,16 @@
     "firstSelectedMatching_one": "Die erste Unterhaltung ({{count}}) zu deiner Suche ist ausgewählt.",
     "firstSelectedMatching_other": "Die ersten {{count}} Unterhaltungen zu deiner Suche sind ausgewählt.",
     "unreadCount": "{{n}} ungelesen",
-    "nothingUnread": "Nichts ungelesen"
+    "nothingUnread": "Nichts ungelesen",
+    "assignee": {
+      "label": "Zugewiesen an: {{name}}",
+      "anyone": "Alle",
+      "me": "Ich",
+      "none": "Nicht zugewiesen",
+      "show": "Welche zugewiesenen Unterhaltungen angezeigt werden",
+      "open": "Offen",
+      "all": "Alle"
+    }
   },
   "action": {
     "archive": "Archivieren",
@@ -343,6 +355,10 @@
     "failed": "Fehlgeschlagen",
     "remove": "{{name}} entfernen",
     "removeRecipient": "{{email}} entfernen",
+    "editRecipient": "{{email}} bearbeiten",
+    "hideSuggestion": "{{email}} aus den Vorschlägen entfernen",
+    "hideSuggestionTip": "Aus den Vorschlägen entfernen",
+    "suggestionHidden": "{{email}} wird nicht mehr vorgeschlagen",
     "invalid": "{{value}} ist keine E-Mail-Adresse",
     "needRecipient": "Füge mindestens einen Empfänger hinzu",
     "emptyTitle": "Ohne Nachricht senden?",
@@ -352,6 +368,9 @@
     "undo": "Rückgängig",
     "sendNow": "Jetzt senden",
     "unsent": "Nicht gesendet. Sie ist wieder da, wo du sie geschrieben hast, als Entwurf gespeichert.",
+    "savingToSend": "Wird gespeichert, dann gesendet…",
+    "openWhenSaved": "Wird nicht gesendet. Sie öffnet sich wieder, sobald sie gespeichert ist.",
+    "openDraft": "Entwurf öffnen",
     "tooMany": "Höchstens 100 Empfänger",
     "replyingTo": "Antwort an {{name}}",
     "forwarding": "Weiterleitung",

@@ -22,6 +22,7 @@ import type {
   Priority,
   SlaPolicy,
   Ticket,
+  TicketState,
   TicketStatus,
   AISettings,
   User,
@@ -44,6 +45,7 @@ import {
   TEAM,
   type TeamKey,
 } from "./content";
+import { stateOf } from "@/components/indicators";
 import { contactRef, db, defaultRouting, userRef, type WsData } from "./db";
 import { seedPhone } from "./phone";
 import { DOUBLE_CHARGE, DOUBLE_CHARGE_ID } from "./handlers/procedures";
@@ -159,6 +161,7 @@ export function baseWorkspace(id: string, name: string, slug: string): WsData {
     whatsappThreads: {},
     tags: [],
     tagGroups: [],
+    statuses: [],
     customFields: [],
     savedReplies: [],
     views: [],
@@ -217,6 +220,7 @@ export function defaultWidget(): WidgetSettings {
     offline_message: "",
     intro: "",
     chat_welcome: true,
+    talk_to_person: true,
     email_follow_up: true,
     attachments: true,
     attachment_types: [],
@@ -247,6 +251,11 @@ export function defaultAi(): AISettings {
     widget_blocked_topics: [],
     widget_monthly_cap_usd: 0,
     widget_collect_email: true,
+    widget_handoff_agent: true,
+    widget_handoff_visitor_request: true,
+    widget_handoff_needs_human: true,
+    widget_contact_hourly_limit: 5,
+    widget_images: "off",
   };
 }
 
@@ -1874,6 +1883,20 @@ function seedPressroom(): WsData {
   return ws;
 }
 
+/** Where each ticket stands: new until a teammate replied or took it, and some in the workspace's own statuses. */
+function seedStatuses(ws: WsData, own: { state: TicketState; name: string; color: string }[] = []) {
+  for (const t of ws.tickets) {
+    const answered = ws.messages.some((m) => m.ticket_id === t.id && m.kind === "reply" && m.direction === "outbound" && !!m.author.user);
+    // Two of three assigned tickets were taken by the person they are with; the rest were handed out.
+    t.progress = t.status !== "open" ? null : answered || (t.assignee && t.number % 3) ? "in_progress" : "new";
+  }
+  ws.statuses = own.map((s, i) => ({ ...s, id: uuid(), position: own.slice(0, i).filter((x) => x.state === s.state).length }));
+  for (const s of ws.statuses) {
+    const its = ws.tickets.filter((t) => !t.spam && !t.custom_status && stateOf(t) === s.state);
+    for (const t of its.filter((_, i) => i % 3 === 1).slice(0, 4)) t.custom_status = { id: s.id, name: s.name, color: s.color };
+  }
+}
+
 export function seed() {
   reseed(0x2f6e2b1);
   seedUsers();
@@ -1882,6 +1905,14 @@ export function seed() {
   db.workspaces.push(seedHarbor());
   // Spaces (contracts/spaces.md): a third workspace of Maya's, without Collab.
   db.workspaces.push(seedPressroom());
+  db.workspaces.forEach((ws, i) =>
+    seedStatuses(ws, i ? [] : [
+      { state: "in_progress", name: "With engineering", color: "indigo" },
+      { state: "in_progress", name: "Needs a second look", color: "pink" },
+      { state: "on_hold", name: "Waiting for release", color: "purple" },
+      { state: "closed", name: "Duplicate", color: "gray" },
+    ]),
+  );
   // One customer with portal access and one invited (contracts/customer-portal.md "Invitations").
   seedPortalAccess(db.workspaces[0]);
 }

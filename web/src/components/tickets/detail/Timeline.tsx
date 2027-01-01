@@ -6,8 +6,9 @@ import { Trans, useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { useReducedMotion } from "motion/react";
 import { create } from "zustand";
-import type { Activity, Mailbox, Member, Message, Priority, Tag, Team, Thread, TicketStatus, UserRef } from "@/lib/api/types";
+import type { Activity, Mailbox, Member, Message, Priority, Tag, Team, Thread, TicketState, TicketStatus, TicketStatusRef, UserRef } from "@/lib/api/types";
 import { dayLabel, fullDate, relShort, shortDate } from "@/lib/format";
+import { inSentence } from "@/i18n";
 import { q } from "@/lib/queries";
 import { useRealtime, isCustomerTyping } from "@/lib/realtime/store";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -15,10 +16,11 @@ import { TagChip } from "@/components/ui/badge";
 import { cn } from "@/lib/cn";
 import { AI_TONE, tone } from "@/lib/tones";
 import { Tooltip } from "@/components/ui/tooltip";
-import { PriorityIcon, priorityOrder, SeverityChip, severityLabel, StatusIcon, statusOrder } from "../bits";
+import { isState, PriorityIcon, priorityOrder, SeverityChip, severityLabel, StatusIcon, statusOrder } from "../bits";
 import { isSeverity, pct } from "@/lib/decisions";
 import { MessageItem, type ThreadActions } from "./MessageItem";
 import { LiveAgentReply } from "./AgentReply";
+import { AnsweredUsing, answeredUsing } from "./AnsweredUsing";
 import { WhyPopover } from "./WhyPopover";
 import { ProcedureLog } from "./ProcedureLog";
 import { CallEntry } from "./CallEntry";
@@ -108,6 +110,15 @@ function addressOf(v: unknown, mailboxes: Mailbox[] | undefined): string | null 
   return null;
 }
 
+/** The status an activity moved the ticket to: the workspace's own when it was one, by the name it had then. */
+function markedAs(d: Record<string, unknown>, display: Ctx["display"]): { icon: ReactNode; name: string } {
+  const to = d.to as TicketStatus | TicketState;
+  if (!statusOrder.includes(to as TicketStatus) && !isState(to)) return { icon: <CircleDot />, name: String(d.to) };
+  const own = d.to_custom as TicketStatusRef | undefined;
+  if (own?.name) return { icon: <StatusIcon status={to} label={own.name} hue={own.color} className="size-3" />, name: own.name };
+  return { icon: <StatusIcon status={to} hue={display.statusTone(to)} className="size-3" />, name: inSentence(display.status(to)) };
+}
+
 function describe(a: Activity, t: TFunction<"inbox">, { teams, members, tags, fields, mailboxes, display, ollie }: Ctx): Line {
   const who = actorName(a, t, ollie);
   const d = a.data;
@@ -129,6 +140,10 @@ function describe(a: Activity, t: TFunction<"inbox">, { teams, members, tags, fi
       return { icon: <Undo2 />, text: line("activity.messageRestored") };
     case "note_sent_as_reply":
       return { icon: <Reply />, text: line("activity.noteSentAsReply") };
+    case "state_changed": {
+      const to = markedAs(d, display);
+      return { icon: to.icon, text: line("activity.status", { status: to.name }) };
+    }
     case "status_changed": {
       const to = d.to as TicketStatus;
       if (d.reason === "thread_replied") {
@@ -147,10 +162,8 @@ function describe(a: Activity, t: TFunction<"inbox">, { teams, members, tags, fi
           text: line("activity.statusKept", { status: statusOrder.includes(to) ? display.status(to) : String(d.to) }),
         };
       }
-      return {
-        icon: statusOrder.includes(to) ? <StatusIcon status={to} className="size-3" /> : <CircleDot />,
-        text: line("activity.status", { status: (statusOrder.includes(to) ? display.status(to) : String(d.to)).toLowerCase() }),
-      };
+      const marked = markedAs(d, display);
+      return { icon: marked.icon, text: line("activity.status", { status: marked.name }) };
     }
     case "priority_changed": {
       const to = d.to as Priority;
@@ -324,7 +337,7 @@ function describe(a: Activity, t: TFunction<"inbox">, { teams, members, tags, fi
         text: typeof d.category === "string" ? line("activity.triagedAs", { category: d.category.replace(/_/g, " ") }) : line("activity.triaged"),
       };
     case "ai_answered":
-      return { icon: <Sparkles />, hue: "ai", text: line(d.channel === "email" ? "activity.aiAnsweredEmail" : "activity.aiAnswered") };
+      return { icon: <Sparkles />, hue: "ai", text: line(ANSWERED[`${d.channel === "email" ? "email" : "chat"}${answeredUsing(d).length ? "Using" : ""}`]) };
     case "ai_procedure_ran": {
       const name = String(d.name ?? "");
       const key = d.outcome === "failed" ? "activity.procedureFailed" : d.outcome === "nothing_to_do" ? "activity.procedureNothing" : "activity.procedureRan";
@@ -360,6 +373,8 @@ function describe(a: Activity, t: TFunction<"inbox">, { teams, members, tags, fi
   }
 }
 
+const ANSWERED = { chat: "activity.aiAnswered", chatUsing: "activity.aiAnsweredUsing", email: "activity.aiAnsweredEmail", emailUsing: "activity.aiAnsweredEmailUsing" } as const;
+
 function ActivityLine({ a }: { a: Activity }) {
   const { t } = useTranslation("inbox");
   useTranslation("indicators");
@@ -389,7 +404,8 @@ function ActivityLine({ a }: { a: Activity }) {
       >
         {icon}
       </span>
-      <span className="min-w-0 truncate">{text}</span>
+      <span className={cn("min-w-0 truncate", a.type === "ai_answered" && "shrink-0")}>{text}</span>
+      {a.type === "ai_answered" && <AnsweredUsing data={a.data} />}
       {a.type === "ai_skipped" && <SkippedWhy data={a.data} ollie={ollie} />}
       {ai && <DecisionMeta a={a} ollie={ollie} />}
       {a.type === "ai_handoff" && <HandoffWhy data={a.data} ollie={ollie} />}

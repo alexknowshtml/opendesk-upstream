@@ -89,7 +89,9 @@ type agentConv struct {
 	visitor AgentVisitor
 	texts   []string // visitor messages, oldest first
 	burst   int      // visitor messages since the last reply
-	replies int      // agent replies so far
+	// burstIDs are those messages' ids.
+	burstIDs []uuid.UUID
+	replies  int // agent replies so far
 }
 
 // loadAgentConv loads a chat conversation and reports nil when the agent must not reply:
@@ -132,9 +134,10 @@ func (s *Service) loadAgentConv(ctx context.Context, wid, tid uuid.UUID) (*agent
 		case m.Direction == "inbound":
 			ac.texts = append(ac.texts, messageText(m))
 			ac.burst++
+			ac.burstIDs = append(ac.burstIDs, m.ID)
 		case m.AI:
 			ac.replies++
-			ac.burst = 0
+			ac.burst, ac.burstIDs = 0, nil
 		}
 	}
 	if t.Contact != nil {
@@ -175,6 +178,18 @@ func (ac *agentConv) input(wid, tid uuid.UUID, pageURL string) agentInput {
 		query: agentQuery(ac.texts, ac.burst), pageURL: pageURL, visitor: ac.visitor}
 }
 
+// chatRule is the rule that hands a chat off before the agent answers its latest message
+// (hd.HandoffRule*), or "" when the agent answers it.
+func chatRule(set hd.AISettings, latest string, replies int) string {
+	switch {
+	case set.WidgetHandoffVisitorRequest && wantsPerson.MatchString(latest):
+		return hd.HandoffRuleVisitor
+	case set.ReplyLimitReached(replies):
+		return hd.HandoffRuleReplyLimit
+	}
+	return ""
+}
+
 // WidgetAnswer replies to the visitor's latest messages, hands off, or does nothing.
 // It replies at most once per message and only while the message is the latest.
 func (s *Service) WidgetAnswer(ctx context.Context, a jobs.AIWidgetAnswerArgs) (err error) {
@@ -194,11 +209,8 @@ func (s *Service) WidgetAnswer(ctx context.Context, a jobs.AIWidgetAnswerArgs) (
 	if last.ID != a.MessageID || last.Direction != "inbound" {
 		return nil // the visitor wrote again (that job replies) or someone replied
 	}
-	if wantsPerson.MatchString(messageText(last)) {
-		return s.handoffWithLine(ctx, ac, a, hd.HandoffRuleVisitor)
-	}
-	if ac.replies >= max(ac.set.WidgetMaxReplies, 1) {
-		return s.handoffWithLine(ctx, ac, a, hd.HandoffRuleReplyLimit)
+	if rule := chatRule(ac.set, messageText(last), ac.replies); rule != "" {
+		return s.handoffWithLine(ctx, ac, a, rule)
 	}
 	if capped, err := s.agentCapped(ctx, a.WorkspaceID, ac.set); err != nil || capped {
 		if capped {
@@ -209,13 +221,14 @@ func (s *Service) WidgetAnswer(ctx context.Context, a jobs.AIWidgetAnswerArgs) (
 	finish := s.startWork(ctx, a.WorkspaceID, a.TicketID, workReply, "", ac.bot.Ref())
 	defer func() { finish(err != nil) }()
 	in := ac.input(a.WorkspaceID, a.TicketID, a.PageURL)
-	if s.jevFor(ctx, a.WorkspaceID) {
+	if ac.set.WidgetHandoffNeedsHuman && s.jevFor(ctx, a.WorkspaceID) {
 		human, err := s.needsHuman(ctx, a.WorkspaceID, &a.TicketID, "answer_check", msgs)
 		if err != nil && !skippable(err) {
 			return err
 		}
 		in.needsHuman = human
 	}
+	s.addPictures(ctx, &in, ac.burstIDs)
 	return s.replyAndPost(ctx, in, a.MessageID)
 }
 
@@ -283,6 +296,7 @@ func (s *Service) WidgetAction(ctx context.Context, a jobs.AIWidgetActionArgs) (
 	}
 	in := ac.input(a.WorkspaceID, a.TicketID, "")
 	in.extra = result
+	s.addPictures(ctx, &in, nil)
 	return s.replyAndPost(ctx, in, *messageID)
 }
 
@@ -388,10 +402,6 @@ func (s *Service) replyAndPost(ctx context.Context, in agentInput, trigger uuid.
 		live.end(nil, nil, false)
 		return err
 	}
-	if in.handOver {
-		res.Handoff, res.Action = true, nil
-		res.HandoffRule = in.handRule
-	}
 	messageID, actionID, err := s.postReply(ctx, in, trigger, res)
 	if errors.Is(err, errStale) {
 		live.end(nil, nil, false)
@@ -484,7 +494,8 @@ func (s *Service) postReply(ctx context.Context, in agentInput, trigger uuid.UUI
 				tools = []string{}
 			}
 			if _, err := domain.LogActivity(ctx, tx, wid, tid, "ai", nil, "ai_answered",
-				map[string]any{"message_id": m.ID.String(), "sources": toSources(cited), "tools": tools, "procedures": procedureRefs(res.Procedures)}); err != nil {
+				map[string]any{"message_id": m.ID.String(), "sources": toSources(cited), "tools": tools,
+					"tool_use": append([]ToolUse{}, res.ToolUse...), "procedures": procedureRefs(res.Procedures)}); err != nil {
 				return err
 			}
 		}

@@ -127,7 +127,9 @@
     "snoozed": "已设为稍后处理",
     "linkCopied": "链接已复制",
     "copiedForAgent": "已复制，请粘贴到你的 AI 智能体中。",
-    "copyFailed": "复制失败，请重试。"
+    "copyFailed": "复制失败，请重试。",
+    "alreadyYours": "#{{number}} 已经分配给你",
+    "readOnly": "你可以查看此工单，但不能更改"
   },
   "finish": {
     "close": {
@@ -211,6 +213,14 @@
       "title": "收件箱已清空",
       "description": "没有待处理的会话。客户来信时会显示在这里。"
     },
+    "new": {
+      "title": "没有新工单",
+      "description": "在团队成员回复或接手之前，工单都是新建状态。新工单会显示在这里。"
+    },
+    "in_progress": {
+      "title": "没有处理中的工单",
+      "description": "团队成员回复或接手工单后，工单会移到这里。"
+    },
     "pending": {
       "title": "没有等待中的工单",
       "description": "等待中表示你已回复，正在等客户回应。客户的下一条消息会把工单移回待处理。"
@@ -272,6 +282,8 @@
     "team": {
       "unassigned": "{{team}} 中没有未分配的工单",
       "open": "{{team}} 中没有待处理的工单",
+      "new": "{{team}} 中没有新建的工单",
+      "in_progress": "{{team}} 中没有处理中的工单",
       "pending": "{{team}} 中没有等待中的工单",
       "all": "{{team}} 中还没有工单",
       "description": "当地址、聊天组件或路由规则把新会话发给这个团队时，它们会显示在这里。",
@@ -524,7 +536,11 @@
     "unlinkedTicketHidden": "<b>{{who}}</b> 移除了指向一个私有工单的链接",
     "triaged": "<b>{{who}}</b> 对工单做了分诊",
     "triagedAs": "<b>{{who}}</b> 把工单分诊为 <b>{{category}}</b>",
-    "aiAnswered": "<b>{{who}}</b> 从知识库做了回复",
+    "aiAnswered": "<b>{{who}}</b> 做了回复",
+    "aiAnsweredUsing": "<b>{{who}}</b> 做了回复，使用了",
+    "aiAnsweredEmailUsing": "<b>{{who}}</b> 通过邮件做了回复，使用了",
+    "toolFailed": "失败",
+    "toolSomeFailed": "{{calls}} 次中 {{failed}} 次失败",
     "aiAnsweredEmail": "<b>{{who}}</b> 通过邮件做了回复",
     "procedureRan": "<b>{{who}}</b> 运行了<b>{{name}}</b>",
     "procedureNothing": "<b>{{who}}</b> 运行了<b>{{name}}</b>：无需处理",
@@ -1047,6 +1063,8 @@
     "tab": {
       "unassigned": "未分配",
       "open": "待处理",
+      "new": "新建",
+      "in_progress": "处理中",
       "pending": "等待中",
       "all": "全部"
     }

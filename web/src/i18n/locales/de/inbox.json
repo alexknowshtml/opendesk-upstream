@@ -127,7 +127,9 @@
     "snoozed": "Zurückgestellt",
     "linkCopied": "Link kopiert",
     "copiedForAgent": "Kopiert. Füge es in deinen KI-Agenten ein.",
-    "copyFailed": "Kopieren fehlgeschlagen. Versuch es noch einmal."
+    "copyFailed": "Kopieren fehlgeschlagen. Versuch es noch einmal.",
+    "alreadyYours": "#{{number}} ist dir bereits zugewiesen",
+    "readOnly": "Du kannst dieses Ticket ansehen, aber nicht ändern"
   },
   "finish": {
     "close": {
@@ -215,6 +217,14 @@
       "title": "Posteingang leer",
       "description": "Keine offenen Unterhaltungen. Wenn Kunden schreiben, erscheinen sie hier."
     },
+    "new": {
+      "title": "Nichts Neues",
+      "description": "Ein Ticket ist neu, bis jemand im Team darauf antwortet oder es übernimmt. Neue landen hier."
+    },
+    "in_progress": {
+      "title": "Nichts in Bearbeitung",
+      "description": "Tickets kommen hierher, sobald jemand im Team darauf antwortet oder sie übernimmt."
+    },
     "pending": {
       "title": "Nichts wartend",
       "description": "Wartend heißt: Du hast geantwortet und wartest auf den Kunden. Seine nächste Nachricht setzt das Ticket wieder auf offen."
@@ -278,6 +288,8 @@
     "team": {
       "unassigned": "Keine nicht zugewiesenen Tickets in {{team}}",
       "open": "Keine offenen Tickets in {{team}}",
+      "new": "Keine neuen Tickets in {{team}}",
+      "in_progress": "Keine Tickets in Bearbeitung in {{team}}",
       "pending": "Keine wartenden Tickets in {{team}}",
       "all": "Noch keine Tickets in {{team}}",
       "description": "Neue Unterhaltungen landen hier, wenn eine Adresse, ein Widget oder eine Routing-Regel sie an dieses Team schickt.",
@@ -546,7 +558,11 @@
     "unlinkedTicketHidden": "<b>{{who}}</b> entfernte die Verknüpfung mit einem privaten Ticket",
     "triaged": "<b>{{who}}</b> hat dies eingeordnet",
     "triagedAs": "<b>{{who}}</b> hat dies als <b>{{category}}</b> eingeordnet",
-    "aiAnswered": "<b>{{who}}</b> hat aus der Wissensdatenbank geantwortet",
+    "aiAnswered": "<b>{{who}}</b> hat geantwortet",
+    "aiAnsweredUsing": "<b>{{who}}</b> hat geantwortet mit",
+    "aiAnsweredEmailUsing": "<b>{{who}}</b> hat per E-Mail geantwortet mit",
+    "toolFailed": "fehlgeschlagen",
+    "toolSomeFailed": "{{failed}} von {{calls}} fehlgeschlagen",
     "aiAnsweredEmail": "<b>{{who}}</b> hat per E-Mail geantwortet",
     "aiSkipped": "<b>{{who}}</b> hat diese Nachricht dem Team überlassen",
     "skippedReason": {
@@ -1103,6 +1119,8 @@
     "tab": {
       "unassigned": "Nicht zugewiesen",
       "open": "Offen",
+      "new": "Neu",
+      "in_progress": "In Bearbeitung",
       "pending": "Wartend",
       "all": "Alle"
     }

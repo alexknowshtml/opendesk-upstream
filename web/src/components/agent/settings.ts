@@ -3,7 +3,7 @@
 // page's unsaved draft, which the playground tries before it is saved.
 
 import { create } from "zustand";
-import type { AISettings, PlaygroundSettings } from "@/lib/api/types";
+import type { AIConfig, AISettings, PicturesMode, PlaygroundSettings } from "@/lib/api/types";
 
 /** A bot's instructions (contracts/bots.md). */
 export const INSTRUCTIONS_MAX = 4000;
@@ -11,6 +11,9 @@ export const TOPICS_MAX = 20;
 export const TOPIC_MIN = 2;
 export const TOPIC_LEN = 100;
 export const CAP_MAX = 10_000;
+/** Replies in one conversation before a handoff, and emails to one customer an hour, by default. */
+export const MAX_REPLIES = 20;
+export const HOURLY_LIMIT = 5;
 
 export type AgentSettings = Required<
   Pick<
@@ -21,6 +24,11 @@ export type AgentSettings = Required<
     | "widget_blocked_topics"
     | "widget_monthly_cap_usd"
     | "widget_collect_email"
+    | "widget_handoff_agent"
+    | "widget_handoff_visitor_request"
+    | "widget_handoff_needs_human"
+    | "widget_contact_hourly_limit"
+    | "widget_images"
   >
 >;
 
@@ -28,11 +36,49 @@ export function agentSettings(f: AISettings | null | undefined): AgentSettings {
   return {
     widget_answers: f?.widget_answers ?? false,
     widget_model: f?.widget_model ?? "",
-    widget_max_replies: f?.widget_max_replies ?? 20,
+    widget_max_replies: f?.widget_max_replies ?? MAX_REPLIES,
     widget_blocked_topics: f?.widget_blocked_topics ?? [],
     widget_monthly_cap_usd: f?.widget_monthly_cap_usd ?? 0,
     widget_collect_email: f?.widget_collect_email ?? true,
+    widget_handoff_agent: f?.widget_handoff_agent ?? true,
+    widget_handoff_visitor_request: f?.widget_handoff_visitor_request ?? true,
+    widget_handoff_needs_human: f?.widget_handoff_needs_human ?? true,
+    widget_contact_hourly_limit: f?.widget_contact_hourly_limit ?? HOURLY_LIMIT,
+    widget_images: f?.widget_images ?? "off",
   };
+}
+
+/** Something hands conversations to the team. `checked`: the instance runs the needs-a-person check. */
+export function handsOff(s: AgentSettings, checked: boolean): boolean {
+  return s.widget_handoff_agent || s.widget_handoff_visitor_request || (checked && s.widget_handoff_needs_human) || s.widget_max_replies > 0;
+}
+
+/** Every reason to hand off, on (with the default reply limit) or off. */
+export function allHandoffs(on: boolean): Partial<AgentSettings> {
+  return { widget_handoff_agent: on, widget_handoff_visitor_request: on, widget_handoff_needs_human: on, widget_max_replies: on ? MAX_REPLIES : 0 };
+}
+
+const PICTURES_MODES: PicturesMode[] = ["off", "vision", "ocr"];
+
+/**
+ * How the agent reads pictures once the instance and its model have their say: a model that
+ * does not see pictures falls back to reading their text, and an instance that cannot read
+ * text to the file names alone. An older server that does not say keeps the choice.
+ */
+export function picturesInEffect(mode: PicturesMode, support: AIConfig["pictures"]): PicturesMode {
+  if (!support) return mode;
+  let m = mode;
+  if (m === "vision" && !support.vision) m = "ocr";
+  if (m === "ocr" && !support.ocr) m = "off";
+  return m;
+}
+
+/**
+ * The choices an admin gets: reading text needs the instance's OCR program, which only a
+ * self-hoster can add, so the cloud offers it only while it has one. A saved choice stays.
+ */
+export function picturesChoices(saved: PicturesMode, support: AIConfig["pictures"], selfHosted: boolean): PicturesMode[] {
+  return PICTURES_MODES.filter((m) => m !== "ocr" || selfHosted || saved === "ocr" || support?.ocr !== false);
 }
 
 /** Plain text a topic may hold: no markup or control characters. */
@@ -62,5 +108,6 @@ export const useAgentDraft = create<DraftState>((set) => ({
 /** What the playground sends from a Behaviour draft. */
 export function playgroundSettings(d: BehaviourDraft | null): PlaygroundSettings | undefined {
   if (!d) return undefined;
-  return { widget_model: d.ai.widget_model, widget_blocked_topics: d.ai.widget_blocked_topics };
+  const { widget_answers: _answers, widget_monthly_cap_usd: _cap, widget_collect_email: _email, widget_images: _images, ...tried } = d.ai;
+  return tried;
 }

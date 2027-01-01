@@ -45,10 +45,11 @@ struct ActivityPhrasing {
     let directory: DirectoryStore
     let me: String?
     let contactName: String
+    var display = StatusDisplay(nil)
 
     func symbol(_ activity: Activity) -> String {
         switch activity.type {
-        case "status_changed": "circle.dashed"
+        case "status_changed", "state_changed": "circle.dashed"
         case "priority_changed": "chart.bar"
         case "severity_changed": "exclamationmark.triangle"
         case "assigned": "person.crop.circle"
@@ -79,10 +80,17 @@ struct ActivityPhrasing {
             let score = activity.data["score"]?.int ?? 0
             return score >= 4 ? .green : score == 3 ? .amber : .red
         case "ai_handoff": return .amber
-        case "status_changed":
-            return activity.data["to"]?.string.flatMap(TicketStatus.init(rawValue:)).map(\.tone)
+        case "status_changed", "state_changed": return status(in: activity.data)?.tone
         default: return nil
         }
+    }
+
+    /// The status a change moved the ticket to: the workspace's own as it was called then, else the built-in one.
+    private func status(in data: [String: JSONValue]) -> (name: String, tone: Tone)? {
+        if let own = data["to_custom"], let name = own["name"]?.string { return (name, Tone(label: own["color"]?.string)) }
+        guard let to = data["to"]?.string else { return nil }
+        if let state = TicketState(rawValue: to) { return (display.title(state), display.tone(state)) }
+        return TicketStatus(rawValue: to).map { (display.title($0), $0.tone) }
     }
 
     private func who(_ activity: Activity) -> String {
@@ -122,12 +130,35 @@ struct ActivityPhrasing {
         return out
     }
 
+    /// What an AI answer came from, each thing once (contracts/agent.md "Output and posting"): the articles
+    /// and pages it cited, the procedures it read and the connected tools it called. A procedure run
+    /// lists its own steps, so its reply names none.
+    private func answeredUsing(_ data: [String: JSONValue]) -> [String] {
+        guard data["via"]?.string != "procedure" else { return [] }
+        var names = (data["sources"]?.array ?? []).compactMap { $0["title"]?.string }
+        names += (data["procedures"]?.array ?? []).compactMap { $0["name"]?.string }
+        if let uses = data["tool_use"]?.array {
+            names += uses.compactMap { use in
+                guard let name = use["name"]?.string, !name.isEmpty else { return nil }
+                let server = use["server"]?.string ?? ""
+                let tool = server.isEmpty ? name : "\(server): \(name)"
+                let failed = use["failed"]?.int ?? 0, calls = use["calls"]?.int ?? 0
+                guard failed > 0 else { return tool }
+                return failed < calls ? "\(tool) (\(failed) of \(calls) failed)" : "\(tool) (failed)"
+            }
+        } else {
+            names += (data["tools"]?.array ?? []).compactMap(\.string)
+        }
+        var seen = Set<String>()
+        return names.filter { !$0.isEmpty && seen.insert($0).inserted }
+    }
+
     func sentence(_ activity: Activity) -> AttributedString {
         let who = who(activity)
         let data = activity.data
         switch activity.type {
-        case "status_changed":
-            let to = data["to"]?.string.flatMap(TicketStatus.init(rawValue:))?.title ?? "updated"
+        case "status_changed", "state_changed":
+            let to = status(in: data)?.name ?? "updated"
             switch data["reason"]?.string {
             case "sender_unverified": return line([("Status kept at ", false), (to, true), (": the reply failed sender verification", false)])
             case "thread_replied": return line([("An answer in a side conversation opened this ticket again", false)])
@@ -196,7 +227,11 @@ struct ActivityPhrasing {
                 return line([(who, true), (" triaged this as ", false), (category.replacingOccurrences(of: "_", with: " ").capitalizedFirst, true)])
             }
             return line([(who, true), (" triaged this", false)])
-        case "ai_answered": return line([(who, true), (" answered from the knowledge base", false)])
+        case "ai_answered":
+            let verb = data["channel"]?.string == "email" ? " answered by email" : " answered"
+            let used = answeredUsing(data)
+            guard !used.isEmpty else { return line([(who, true), (verb, false)]) }
+            return line([(who, true), (verb + " using ", false), (used.joined(separator: ", "), true)])
         case "ai_handoff":
             return activity.actor.type == "contact" ? line([("The customer asked for a person", false)]) : line([(who, true), (" handed this to the team", false)])
         case "reply_retracted": return line([(who, true), (" turned a sent reply into an internal note", false)])

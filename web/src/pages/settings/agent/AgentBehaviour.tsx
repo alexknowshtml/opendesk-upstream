@@ -5,28 +5,44 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { ChevronRight, ClipboardCheck, FlaskConical } from "lucide-react";
+import { ChevronRight, ClipboardCheck, FlaskConical, TriangleAlert } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { NoAccess, Row, Section, SettingsPage } from "@/components/layout";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
+import { Segmented } from "@/components/ui/tabs";
 import { toast } from "@/components/ui/toast";
-import { Stepper } from "@/components/settings2/Stepper";
 import { IconTile } from "@/components/settings2/bits";
 import { SaveBar } from "@/components/settings/SaveBar";
 import { UnsavedGuard } from "@/components/settings2/UnsavedGuard";
+import { Note } from "@/components/settings2/teams";
 import { OllieMark } from "@/components/assistant/OllieMark";
 import { ModelPicker } from "@/components/ai/ModelPicker";
 import { ChipEditor } from "@/components/agent/ChipEditor";
 import { EmailMailboxes } from "@/components/agent/EmailMailboxes";
-import { UsdField } from "@/components/agent/bits";
-import { agentSettings, playgroundSettings, CAP_MAX, TOPICS_MAX, topicProblem, useAgentDraft, type AgentSettings } from "@/components/agent/settings";
+import { LimitField, UsdField } from "@/components/agent/bits";
+import {
+  agentSettings,
+  allHandoffs,
+  handsOff,
+  playgroundSettings,
+  picturesChoices,
+  picturesInEffect,
+  CAP_MAX,
+  HOURLY_LIMIT,
+  MAX_REPLIES,
+  TOPICS_MAX,
+  topicProblem,
+  useAgentDraft,
+  type AgentSettings,
+} from "@/components/agent/settings";
 import { BotFace } from "@/components/bots/BotFace";
 import { useUsageLine } from "@/components/bots/bits";
 import { api } from "@/lib/api/endpoints";
-import type { AIConfig, AISettings } from "@/lib/api/types";
+import { config as appConfig } from "@/lib/config";
+import type { AIConfig, AISettings, PicturesMode } from "@/lib/api/types";
 import { q, qk } from "@/lib/queries";
 import { atLeast, useRole } from "@/lib/session";
 import { AI_TONE, tone } from "@/lib/tones";
@@ -165,18 +181,17 @@ export default function AgentBehaviour() {
                 className="max-w-[460px]"
               />
             </Row>
-            <Row label={t("behaviour.maxReplies")} description={t("behaviour.maxRepliesHint")}>
-              <Stepper
-                value={draft.widget_max_replies}
-                onChange={(widget_max_replies) => set({ widget_max_replies })}
-                min={1}
-                max={100}
-                aria-label={t("behaviour.maxReplies")}
-                suffix={t("behaviour.repliesSuffix")}
-                className="w-[150px]"
-              />
-            </Row>
           </Section>
+
+          <HandoffSection draft={draft} set={set} checked={config.decisions?.provider === "typesafe"} />
+
+          <PicturesSection
+            value={draft.widget_images}
+            onChange={(widget_images) => set({ widget_images })}
+            // What the model offers is known for the saved model only.
+            support={draft.widget_model === base.widget_model ? config.pictures : undefined}
+            choices={picturesChoices(base.widget_images, config.pictures, appConfig.selfHosted)}
+          />
 
           <Section title={t("behaviour.guardrails")} description={t("behaviour.guardrailsHint")}>
             <Row label={t("behaviour.topics")} description={t("behaviour.topicsHint")} stack>
@@ -208,6 +223,16 @@ export default function AgentBehaviour() {
             <Row label={t("behaviour.collectEmail")} description={t("behaviour.collectEmailHint")}>
               <Switch checked={draft.widget_collect_email} onCheckedChange={(widget_collect_email) => set({ widget_collect_email })} aria-label={t("behaviour.collectEmail")} />
             </Row>
+            <Row label={t("behaviour.hourly")} description={t("behaviour.hourlyHint")}>
+              <LimitField
+                value={draft.widget_contact_hourly_limit}
+                onChange={(widget_contact_hourly_limit) => set({ widget_contact_hourly_limit })}
+                max={100}
+                initial={HOURLY_LIMIT}
+                suffix={t("behaviour.hourlySuffix")}
+                aria-label={t("behaviour.hourly")}
+              />
+            </Row>
           </Section>
 
           <EmailMailboxes />
@@ -216,6 +241,94 @@ export default function AgentBehaviour() {
 
       <SaveBar dirty={dirty} saving={save.isPending} onSave={() => save.mutate()} onDiscard={discard} />
     </SettingsPage>
+  );
+}
+
+/** What passes a conversation to a person, each reason by itself and all at once (contracts/agent.md "Handoff rules"). */
+function HandoffSection({ draft, set, checked }: { draft: AgentSettings; set: (p: Partial<AgentSettings>) => void; checked: boolean }) {
+  const { t } = useTranslation("agent");
+  const on = handsOff(draft, checked);
+  return (
+    <Section title={t("behaviour.handoff")} description={t("behaviour.handoffHint")}>
+      <Row label={t("behaviour.handoffAll")} description={t("behaviour.handoffAllHint")}>
+        <Switch checked={on} onCheckedChange={(next) => set(allHandoffs(next))} aria-label={t("behaviour.handoffAll")} />
+      </Row>
+      {!on && (
+        <div role="status" className={cn("my-3 flex animate-rise-in items-start gap-2 rounded-md px-3 py-2 text-[12.5px] leading-[18px]", tone.amber.soft)}>
+          <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-tone-amber" />
+          <span>{t("behaviour.handoffNone")}</span>
+        </div>
+      )}
+      <Row label={t("behaviour.handoffAgent")} description={t("behaviour.handoffAgentHint")}>
+        <Switch checked={draft.widget_handoff_agent} onCheckedChange={(widget_handoff_agent) => set({ widget_handoff_agent })} aria-label={t("behaviour.handoffAgent")} />
+      </Row>
+      <Row label={t("behaviour.handoffRequest")} description={t("behaviour.handoffRequestHint")}>
+        <Switch
+          checked={draft.widget_handoff_visitor_request}
+          onCheckedChange={(widget_handoff_visitor_request) => set({ widget_handoff_visitor_request })}
+          aria-label={t("behaviour.handoffRequest")}
+        />
+      </Row>
+      {checked && (
+        <Row label={t("behaviour.handoffCheck")} description={t("behaviour.handoffCheckHint")}>
+          <Switch
+            checked={draft.widget_handoff_needs_human}
+            onCheckedChange={(widget_handoff_needs_human) => set({ widget_handoff_needs_human })}
+            aria-label={t("behaviour.handoffCheck")}
+          />
+        </Row>
+      )}
+      <Row label={t("behaviour.handoffLimit")} description={t("behaviour.handoffLimitHint")}>
+        <LimitField
+          value={draft.widget_max_replies}
+          onChange={(widget_max_replies) => set({ widget_max_replies })}
+          max={100}
+          initial={MAX_REPLIES}
+          suffix={t("behaviour.repliesSuffix")}
+          aria-label={t("behaviour.handoffLimit")}
+        />
+      </Row>
+    </Section>
+  );
+}
+
+/**
+ * How the agent reads pictures visitors send (contracts/agent.md "Pictures"), with a line on
+ * each choice and, when the model or the instance cannot do it, what the agent does instead.
+ */
+function PicturesSection({
+  value,
+  onChange,
+  support,
+  choices,
+}: {
+  value: PicturesMode;
+  onChange: (v: PicturesMode) => void;
+  support: AIConfig["pictures"];
+  choices: PicturesMode[];
+}) {
+  const { t } = useTranslation("agent");
+  const effect = picturesInEffect(value, support);
+  const instead = effect === value ? null : value === "ocr" ? "ocr_off" : effect === "ocr" ? "vision_ocr" : "vision_off";
+  return (
+    <Section title={t("behaviour.pictures")} description={t("behaviour.picturesHint")}>
+      <Row label={t("behaviour.picturesMode")} stack>
+        <div className="flex flex-col items-start gap-2">
+          <Segmented<PicturesMode>
+            value={value}
+            onChange={onChange}
+            options={choices.map((v) => ({ value: v, label: t(`behaviour.pictures_${v}`) }))}
+            aria-label={t("behaviour.picturesMode")}
+          />
+          <p className="text-[12px] leading-[18px] text-fg-3">{t(`behaviour.picturesLine_${value}`)}</p>
+          {instead && (
+            <Note tone="amber" className="animate-rise-in motion-reduce:animate-none">
+              {t(`behaviour.picturesInstead_${instead}`)}
+            </Note>
+          )}
+        </div>
+      </Row>
+    </Section>
   );
 }
 

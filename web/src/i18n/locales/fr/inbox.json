@@ -127,7 +127,9 @@
     "snoozed": "Mis en attente",
     "linkCopied": "Lien copié",
     "copiedForAgent": "Copié. Collez-le dans votre agent IA.",
-    "copyFailed": "Impossible de copier. Réessayez."
+    "copyFailed": "Impossible de copier. Réessayez.",
+    "alreadyYours": "#{{number}} vous est déjà attribué",
+    "readOnly": "Vous pouvez consulter ce ticket, mais pas le modifier"
   },
   "finish": {
     "close": {
@@ -219,6 +221,14 @@
       "title": "Boîte de réception vide",
       "description": "Aucune conversation ouverte. Les messages des clients apparaîtront ici."
     },
+    "new": {
+      "title": "Rien de nouveau",
+      "description": "Un ticket est nouveau tant que personne dans l’équipe n’y a répondu ou ne l’a pris. Les nouveaux arrivent ici."
+    },
+    "in_progress": {
+      "title": "Rien en cours",
+      "description": "Les tickets arrivent ici dès qu’un membre de l’équipe y répond ou les prend."
+    },
     "pending": {
       "title": "Aucun ticket en attente de réponse du client",
       "description": "Ce statut signifie que vous avez répondu et attendez le client. Son prochain message rouvrira le ticket."
@@ -284,6 +294,8 @@
     "team": {
       "unassigned": "Aucun ticket non attribué dans {{team}}",
       "open": "Aucun ticket ouvert dans {{team}}",
+      "new": "Aucun nouveau ticket dans {{team}}",
+      "in_progress": "Aucun ticket en cours dans {{team}}",
       "pending": "Aucun ticket en attente de réponse du client dans {{team}}",
       "all": "Aucun ticket dans {{team}} pour le moment",
       "description": "Les nouvelles conversations arrivent ici lorsqu’une adresse, un widget ou une règle de routage les envoie à cette équipe.",
@@ -570,7 +582,11 @@
     "unlinkedTicketHidden": "<b>{{who}}</b> a retiré le lien vers un ticket privé",
     "triaged": "<b>{{who}}</b> a trié ce ticket",
     "triagedAs": "<b>{{who}}</b> a classé ce ticket dans <b>{{category}}</b>",
-    "aiAnswered": "<b>{{who}}</b> a répondu à partir de la base de connaissances",
+    "aiAnswered": "<b>{{who}}</b> a répondu",
+    "aiAnsweredUsing": "<b>{{who}}</b> a répondu avec",
+    "aiAnsweredEmailUsing": "<b>{{who}}</b> a répondu par e-mail avec",
+    "toolFailed": "échec",
+    "toolSomeFailed": "{{failed}} échecs sur {{calls}}",
     "aiAnsweredEmail": "<b>{{who}}</b> a répondu par e-mail",
     "aiSkipped": "<b>{{who}}</b> a laissé ce message à l’équipe",
     "skippedReason": {
@@ -1094,6 +1110,8 @@
     "tab": {
       "unassigned": "Non attribués",
       "open": "Ouverts",
+      "new": "Nouveaux",
+      "in_progress": "En cours",
       "pending": "En attente de réponse du client",
       "all": "Tous"
     }

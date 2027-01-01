@@ -14,6 +14,7 @@ and a consumer accepts exactly one purpose. `exp` is required.
 | `passkey_login` | `POST /v1/auth/passkey/login/begin` | 5 min | `POST /v1/auth/passkey/login/finish` |
 | `passkey_register` | `POST /v1/me/passkeys/register/begin` | 5 min | `POST /v1/me/passkeys/register/finish` |
 | `assistant_approval` | a Ollie run's `approval` event | 15 min | `POST /v1/assistant/actions/{id}/decision` |
+| `mail_send` | the MCP tool `send_collab_draft`, with its question (contracts/collab.md) | 15 min | `POST /v1/collab/drafts/{id}/send-confirmed`, from that tool only |
 | `mcp_access` | `POST /oauth/token` (MCP OAuth, `contracts/agent.md`) | 1 h | the MCP server, `{API_URL}/mcp` (Bearer), when `aud` is the MCP resource |
 | `notification_unsubscribe` | notification emails (`contracts/api.md` "Notification preferences and emails") | 90 days | `POST /v1/notifications/unsubscribe` and `/unsubscribe/one-click` |
 | `admin_mfa` | `POST /v1/admin/auth/login` (contracts/admin.md) | 5 min | `POST /v1/admin/auth/mfa` |
@@ -35,6 +36,10 @@ and a consumer accepts exactly one purpose. `exp` is required.
 { "purpose": "passkey_login", "jti": "<uuid>", "iat": 0, "exp": 0 }
 { "purpose": "passkey_register", "sub": "<user_id>", "sid": "<session_id>", "jti": "<uuid>", "iat": 0, "exp": 0 }
 { "purpose": "assistant_approval", "sub": "<user_id>", "sid": "<session_id>", "wid": "<workspace_id>", "jti": "<action_id>", "iat": 0, "exp": 0 }
+
+// mail_send: one version of one mail draft, for the API key that asked (an OAuth connection's own row, contracts/agent.md "Mail while connecting"). Works once: the version is
+// marked submitted before the provider is called.
+{ "purpose": "mail_send", "sub": "<api_key_id>", "wid": "<workspace_id>", "jti": "<draft_id>", "data": { "version": "..." }, "iat": 0, "exp": 0 }
 
 // admin: an instance admin panel session (contracts/admin.md); never accepted by app routes,
 // and an access token is never accepted by /v1/admin/*.
@@ -89,7 +94,10 @@ in the claims.
 | push device token | APNs token (hex) or relay token | `POST /v1/me/devices`; stored SHA-256 hashed for lookup and sealed with `d.Box` for sending |
 | API key         | `od_live_` + 32 bytes base64url | `Authorization: Bearer od_live_...`              |
 | visitor token   | `od_vis_` + 32 bytes base64url  | `Authorization: Visitor od_vis_...` (widget API) |
-| one-time tokens | 32 bytes base64url              | email links (verify, reset, invite, oauth login) |
+| one-time tokens | 32 bytes base64url              | email links (verify, change of email, reset, invite, oauth login) |
+| email sign-in | 6-digit code with a 32-byte session, or a 32-byte link secret; 10 min, single use, 5 wrong codes | `POST /v1/auth/email-code/verify` (contracts/api.md "Sign in by email") |
+| email sign-up token | 32 bytes base64url, single use, 30 min | `POST /v1/auth/email-code/register`, after the address was proven |
+| agent device code | 32 bytes base64url, 10 min; the person sees the short `user_code` `XXXX-XXXX` | `POST /v1/auth/agent/verify` and `/poll` (contracts/agent.md "Sign-up from an agent") |
 | MCP OAuth code  | 32 bytes base64url, single use, 60 s | `code` on the client's redirect; exchanged with the PKCE verifier |
 | MCP refresh token | `od_mcpr_` + 32 bytes base64url, 30 days, rotates on use | `POST /oauth/token`; a rotated one presented again revokes the grant |
 | MCP client secret | `od_mcps_` + 32 bytes base64url | confidential clients from `POST /oauth/register` |

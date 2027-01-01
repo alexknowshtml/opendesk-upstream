@@ -23,6 +23,8 @@ export type User = {
   inbox_layout: InboxLayout;
   created_at: string;
 };
+/** The sign-in email, and the new one whose confirmation link has not been opened yet. */
+export type EmailChange = { email: string; pending_email: string | null; expires_at: string | null };
 export type TimeFormat = "auto" | "12h" | "24h";
 export type InboxLayout = "split" | "list";
 export type UserRef = { id: string; name: string; email: string; avatar_url: string | null };
@@ -48,6 +50,10 @@ export type WorkspaceSettings = {
   auto_assign?: AssignMode;
   /** Who hears about a new ticket nobody is assigned to (read only here, set through Assignment). Default "auto". */
   new_ticket_notify?: NewTicketNotify;
+  /** Where Assignment's new_ticket_notify_delay is stored; read and set it through Assignment. Default 0. */
+  new_ticket_notify_delay?: number;
+  /** Where Assignment's new_ticket_quiet_labels is stored; read and set it through Assignment. Default []. */
+  new_ticket_quiet_labels?: string[];
   /** Where Assignment's followup_keeps_assignee is stored; read and set it through Assignment. Default false. */
   followup_keeps_assignee?: boolean;
   /** Where Assignment's alert_quotes_message is stored; read and set it through Assignment. Default false. */
@@ -91,7 +97,7 @@ export type WorkspaceSettings = {
   /** Tickets have a severity beside their priority. Default true; false leaves it out of the app, and AI never sets it. The API still reads and writes it. */
   severity_enabled?: boolean;
   /** Display-only names and colours for the fixed statuses and priorities. */
-  status_labels?: Partial<Record<TicketStatus, DisplayOverride>>;
+  status_labels?: Partial<Record<TicketStatus | TicketState, DisplayOverride>>;
   priority_labels?: Partial<Record<Priority, DisplayOverride>>;
   /** A snoozed ticket leaves the ticket lists and counts until it wakes, waiting in a Snoozed folder (default false). */
   snooze_hides?: boolean;
@@ -412,6 +418,16 @@ export type Company = {
 };
 
 export type TicketStatus = "open" | "pending" | "on_hold" | "solved" | "closed";
+/** Open tickets are new until a person starts on them, then in progress. */
+export type TicketProgress = "new" | "in_progress";
+/** Where a ticket can be: its status, with open split by progress (contracts/api.md "Ticket statuses"). */
+export type TicketState = TicketProgress | Exclude<TicketStatus, "open">;
+/** A workspace's own status, as a ticket carries it. */
+export type TicketStatusRef = { id: string; name: string; color: string };
+/** A status the workspace made itself; it belongs to one state for good. */
+export type OwnStatus = TicketStatusRef & { state: TicketState; position: number };
+/** A state, or the id of one of the workspace's own statuses. */
+export type StateFilter = TicketState | (string & {});
 export type Priority = "low" | "normal" | "high" | "urgent";
 /** Business impact; sev1 is the most severe. A ticket may have none. */
 export type Severity = "sev1" | "sev2" | "sev3" | "sev4";
@@ -517,6 +533,10 @@ export type Ticket = {
   alias?: string | null;
   subject: string;
   status: TicketStatus;
+  /** Open tickets only. */
+  progress: TicketProgress | null;
+  /** The workspace's own status it is in; null in the built-in one. */
+  custom_status: TicketStatusRef | null;
   priority: Priority;
   severity: Severity | null;
   channel: Channel;
@@ -683,6 +703,8 @@ export type AIActionStatus = "pending" | "confirmed" | "declined" | "expired" | 
 export type AIAction = { id: string; title: string; summary: string; status: AIActionStatus; tool: string };
 export type ActivityType =
   | "status_changed"
+  /** data: {from, to} with TicketState, and from_custom/to_custom with TicketStatusRef: marked by hand within one status. */
+  | "state_changed"
   | "priority_changed"
   /** data: {from, to} with Severity | null. */
   | "severity_changed"
@@ -767,6 +789,8 @@ export type SavedReply = {
 export type SavedReplyActions = { add_tags?: string[]; remove_tags?: string[]; team_id?: string | null; assignee_id?: string | null };
 export type TicketFilters = {
   status?: TicketStatus[];
+  /** Tickets in any of these: states, each with the workspace's own statuses in it, or ids of its own statuses. */
+  state?: StateFilter[];
   priority?: Priority[];
   /** "none" matches tickets without a severity. */
   severity?: (Severity | "none")[];
@@ -832,6 +856,10 @@ export type Assignment = {
   /** 0 is off, else 10..1440. */
   auto_away_minutes: number;
   new_ticket_notify: NewTicketNotify;
+  /** settings.new_ticket_notify_delay: seconds a new ticket waits before it is announced, so mail sorting acts first, 0..900. Default 0. */
+  new_ticket_notify_delay: number;
+  /** settings.new_ticket_quiet_labels: a new ticket with one of these labels (any case) is not announced. At most 20. */
+  new_ticket_quiet_labels: string[];
   /** settings.followup_keeps_assignee: an email that answers a closed ticket opens a follow-up assigned to that ticket's assignee. Default false. */
   followup_keeps_assignee: boolean;
   /** settings.alert_quotes_message: new-ticket, customer-reply and thread-reply alerts quote the message, up to 1000 characters with its line breaks, instead of a 140-character excerpt. Default false. */
@@ -886,12 +914,14 @@ export type AgentSetup = { steps: AgentSetupStep[]; done_count: number; total: n
 
 // AI clients and MCP OAuth (contracts/agent.md "opendesk MCP server").
 export type OAuthClientInfo = { name: string; uri: string; redirect_host: string; /** The redirect goes to an app on this computer. */ local: boolean };
+/** A mail account a person can let an AI client work in while they connect it (contracts/agent.md "Mail while connecting"). */
+export type ConnectableMailAccount = { id: string; name: string; email: string; shared: boolean };
 export type OAuthRequest = {
   id: string;
   client: OAuthClientInfo;
   scopes: string[];
-  /** Each workspace with the requested scopes the user's role there allows. */
-  workspaces: { id: string; name: string; role: Role; scopes: string[] }[];
+  /** Each workspace with the requested scopes the user's role there allows and the mail accounts they can pick for the client. */
+  workspaces: { id: string; name: string; role: Role; scopes: string[]; mail_accounts: ConnectableMailAccount[] }[];
   expires_at: string;
 };
 export type OAuthDecision = { redirect_to: string };
@@ -904,6 +934,8 @@ export type AIClientConnection = {
   /** The caller connected it. */
   mine: boolean;
   scopes: string[];
+  /** The mail accounts picked for the caller's own client; empty on a teammate's. */
+  mail_accounts: ConnectableMailAccount[];
   created_at: string;
   last_used_at: string | null;
 };
@@ -1229,6 +1261,9 @@ export type ApiKey = {
   prefix: string;
   scopes: string[];
   mail_account_ids?: string[];
+  send_account_ids?: string[];
+  /** The only accounts collab:draft reads and drafts in; left out, every account the creator sees. */
+  draft_account_ids?: string[];
   last_used_at: string | null;
   expires_at: string | null;
   created_at: string;
@@ -1850,6 +1885,8 @@ export type Identity = { id: string; provider: AuthProvider["id"]; email: string
 export type AuthConfig = {
   providers: AuthProvider[];
   password_login: boolean;
+  /** A 6-digit code and a link by email sign people in, and open accounts. Missing on older servers. */
+  email_code?: boolean;
   signup_enabled: boolean;
   turnstile_site_key: string | null;
   /** The VAPID public key browsers subscribe to web pushes with; null when the server sends none. */
@@ -1872,6 +1909,20 @@ export type MfaChallenge = { mfa_required: true; mfa_token: string; redirect_to?
 /** OAuth exchange: the provider's email belongs to an existing password account. */
 export type LinkRequired = { link_required: true; link_token: string; email: string; redirect_to?: string };
 export type LoginResponse = TokenResponse | MfaChallenge;
+/** The code or the link proved an address without an account: a name finishes the sign-up. */
+export type SignupRequired = { signup_required: true; signup_token: string; email: string; redirect_to?: string };
+export type EmailCodeResponse = LoginResponse | SignupRequired;
+/** An AI agent asking for an API key, as the approval page shows it (contracts/agent.md "Sign-up from an agent"). */
+export type AgentRequest = {
+  user_code: string;
+  client_name: string;
+  /** The address the agent was given, or "". */
+  email: string;
+  ip: string;
+  scopes: string[];
+  workspaces: { id: string; name: string; role: Role; can_approve: boolean; mail_accounts: ConnectableMailAccount[] }[];
+  expires_at: string;
+};
 export type ExchangeResponse = TokenResponse | MfaChallenge | LinkRequired;
 export type Me = { user: User; memberships: Membership[] };
 export type Session = {
@@ -1887,6 +1938,11 @@ export type TicketCounts = {
   unassigned: number;
   mine: number;
   open: number;
+  /** The open ones no person has started on, and the rest. */
+  new: number;
+  in_progress: number;
+  /** Tickets in each of the workspace's own statuses that has any, by status id. */
+  custom?: Record<string, number>;
   pending: number;
   on_hold: number;
   solved: number;
@@ -1895,13 +1951,21 @@ export type TicketCounts = {
   snoozed?: number;
   views: Record<string, number>;
   /** Every team the caller can see. */
-  teams?: Record<string, { open: number; unassigned: number }>;
-  my_teams?: { open: number; unassigned: number };
+  teams?: Record<string, TeamCount>;
+  my_teams?: TeamCount;
   /** Each reply address's folders, for a ticket inbox shown as a section of its own. */
   mailboxes?: Record<string, MailboxCount>;
   /** Per sidebar row id (ticket_folder:<id>, team:<id>, team:mine, view:<id>, mailbox:<id>:<folder>), over the row's own tickets. */
   stats?: Record<string, TicketStats>;
+  /** Per sidebar row that mixes statuses (ticket_folder:<unassigned|mine>, mailbox:<id>:<unassigned|mine>), its tickets by status. */
+  states?: Record<string, StatusCounts>;
 };
+
+/** A team's tickets: open and pending, those of them nobody has, and each step's (pending with on hold). */
+export type TeamCount = { open: number; unassigned: number; new: number; in_progress?: number; pending?: number };
+
+/** Tickets by status, keyed by state or by the id of the workspace's own status; statuses with none are left out. */
+export type StatusCounts = Record<string, number>;
 
 /** POST /v1/collab/accounts/{id}/use-for-tickets: how the ticket inbox starts. */
 export type UseForTicketsBody = {
@@ -1916,7 +1980,7 @@ export type UseForTicketsBody = {
 };
 
 /** A ticket inbox's folder counts (pending with on hold), as TicketCounts counts the whole inbox's. */
-export type MailboxCount = { unassigned: number; mine: number; open: number; pending: number };
+export type MailboxCount = { unassigned: number; mine: number; open: number; new: number; in_progress: number; pending: number };
 
 /** A sidebar row's tickets awaiting a reply (the customer wrote last), urgent, and overdue. */
 export type TicketStats = { awaiting: number; urgent: number; overdue: number };
@@ -1925,7 +1989,7 @@ export type TicketStats = { awaiting: number; urgent: number; overdue: number };
  * A whole ticket list, every page of it (GET /v1/tickets/summary). `complete` is false, with
  * every count 0, when the server did not count it: too many tickets match, or it is a search.
  */
-export type TicketListSummary = TicketStats & { complete: boolean; total: number; due_soon: number };
+export type TicketListSummary = TicketStats & { complete: boolean; total: number; due_soon: number; states?: StatusCounts };
 
 /** `wiki_pages` is left out by servers without the wiki and for callers without `wiki:read`. */
 export type SearchResults = { tickets: Ticket[]; contacts: Contact[]; articles: KbArticle[]; wiki_pages?: WikiSearchHit[] };
@@ -2349,6 +2413,8 @@ export type WidgetSettings = {
   intro: string;
   /** A new chat opens with the greeting and intro; off, it opens empty. */
   chat_welcome: boolean;
+  /** "Talk to a person" shows under the AI agent's replies; off, the API refuses that handoff too. */
+  talk_to_person: boolean;
   require_email: boolean;
   /** At most 20. */
   allowed_origins: string[];
@@ -2445,6 +2511,8 @@ export type WidgetConfig = {
   intro?: string;
   /** false: a new chat opens empty; older servers omit it. */
   chat_welcome?: boolean;
+  /** false: no "Talk to a person" button; older servers omit it. */
+  talk_to_person?: boolean;
   /** The widget's fixed language; "" or missing: the visitor's browser. */
   language?: string;
   brand?: { name: string; color: string | null };
@@ -2469,6 +2537,10 @@ export type TicketPatch = {
   /** Optional workspace-unique reference; null clears it. */
   alias?: string | null;
   status?: TicketStatus;
+  /** Marks the ticket new or in progress; it opens one in another status. */
+  progress?: TicketProgress;
+  /** One of the workspace's own statuses, which sets status and progress too; null goes back to the built-in one. */
+  custom_status_id?: string | null;
   priority?: Priority;
   /** null clears. */
   severity?: Severity | null;
@@ -2658,7 +2730,7 @@ export type AISettings = {
   fast_model?: string;
   /** The widget agent; "" follows `model`. */
   widget_model?: string;
-  /** 1..100, default 20: agent replies in one conversation before it hands off. */
+  /** 0..100, default 20: agent replies in one conversation before it hands off; 0 is no limit. */
   widget_max_replies?: number;
   /** At most 20 topics of 2..100 chars the agent declines. */
   widget_blocked_topics?: string[];
@@ -2666,7 +2738,19 @@ export type AISettings = {
   widget_monthly_cap_usd?: number;
   /** Ask for an email before handing off when the visitor has none. Default true. */
   widget_collect_email?: boolean;
+  /** The agent may hand off by itself. Default true. */
+  widget_handoff_agent?: boolean;
+  /** A chat message that asks for a person hands off before the agent answers. Default true. */
+  widget_handoff_visitor_request?: boolean;
+  /** The decision model checks each message for whether a person is needed. Default true. */
+  widget_handoff_needs_human?: boolean;
+  /** 0..100, default 5: the agent's emails and suggestions to one customer an hour; 0 is no limit. */
+  widget_contact_hourly_limit?: number;
+  /** How the chat agent reads pictures visitors send (contracts/agent.md "Pictures"). Default "off". */
+  widget_images?: PicturesMode;
 };
+/** The agent sees pictures, reads their text on the instance, or knows only their file names. */
+export type PicturesMode = "vision" | "ocr" | "off";
 // Asking a teammate's Ollie (contracts/ai.md "Asking a teammate"): the caller's own sharing.
 export type PeerMode = "verbatim" | "summary" | "none";
 export type PeerResult = "answered" | "declined" | "not_shared" | "failed";
@@ -2731,6 +2815,8 @@ export type AIConfig = {
   own_key?: boolean;
   /** Decisions run on the workspace's own TypeSafe or provider key and cost $0. */
   decisions_own_key?: boolean;
+  /** What widget_images can use: the agent's model sees pictures, the instance reads their text (tesseract). */
+  pictures?: { vision: boolean; ocr: boolean };
 };
 
 // The workspace's AI provider (contracts/ai.md "Provider per workspace").
@@ -2942,7 +3028,21 @@ export type SuggestedReply = {
 
 export type PlaygroundMessage = { role: "visitor" | "agent"; text: string };
 export type PlaygroundVisitor = { name?: string; email?: string; verified?: boolean; user_id?: string };
-export type PlaygroundSettings = Partial<Pick<AISettings, "widget_model" | "widget_blocked_topics" | "tone" | "reply_language" | "instructions">> & {
+export type PlaygroundSettings = Partial<
+  Pick<
+    AISettings,
+    | "widget_model"
+    | "widget_blocked_topics"
+    | "widget_max_replies"
+    | "widget_handoff_agent"
+    | "widget_handoff_visitor_request"
+    | "widget_handoff_needs_human"
+    | "widget_contact_hourly_limit"
+    | "tone"
+    | "reply_language"
+    | "instructions"
+  >
+> & {
   /** Answer as this bot; default the default bot. */
   bot_id?: string;
   /** Unsaved edits of that bot. */
@@ -3954,6 +4054,16 @@ export type MailPerson = {
 };
 
 export type MailPersonFile = { thread_id: string; message_id: string; sent_at: string; attachment: MailAttachment };
+
+/** An address on conversations in Sent you see (contracts/collab.md "Recipient suggestions"). */
+export type MailRecipient = {
+  email: string;
+  /** The newest name it has on them; "" none. */
+  name: string;
+  /** The sent conversations it is on, among the newest read. */
+  conversations: number;
+  last_at: string;
+};
 
 export type CollabStatus = {
   enabled: boolean;

@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/useopendesk/opendesk/internal/crypto"
+	"github.com/useopendesk/opendesk/internal/ocr"
 )
 
 // MinAuthSecretLength is the hard floor for AUTH_SECRET; the realtime gateway enforces the same.
@@ -59,8 +60,11 @@ type Config struct {
 	CookieSecure           bool
 	CORSOrigins            []string
 	SignupEnabled          bool
-	TrustProxy             bool
-	ProxyHops              int // TRUSTED_PROXY_HOPS: proxies in front that append to X-Forwarded-For
+	// EmailSignIn offers signing in with a code or link sent by email. It is on by default
+	// wherever platform mail is delivered.
+	EmailSignIn bool
+	TrustProxy  bool
+	ProxyHops   int // TRUSTED_PROXY_HOPS: proxies in front that append to X-Forwarded-For
 	// LogLevel is the least severe level logged (LOG_LEVEL): info in production,
 	// debug in development.
 	LogLevel slog.Level
@@ -142,6 +146,9 @@ type Config struct {
 	// not affected.
 	GoogleMailboxOAuth    bool
 	MicrosoftMailboxOAuth bool
+	// ImportCopyMaxMB bounds the local copy an import resumes from (IMPORT_COPY_MAX_MB, 0
+	// keeps none); read it through ImportCopyLimit.
+	ImportCopyMaxMB int
 	// MailhostISPDB lets mailbox server detection ask Thunderbird's ISPDB
 	// (autoconfig.thunderbird.net), which sends it the domain name. Default: on when
 	// billing is configured (the hosted service), off otherwise.
@@ -253,9 +260,18 @@ type Config struct {
 	// AIAgentInstructions holds optional instance-wide guidance for chat and email support
 	// agents across every workspace (AI_AGENT_INSTRUCTIONS), at most MaxAIAgentInstructions characters.
 	AIAgentInstructions string
-	EmbeddingsDriver    string // openrouter | voyage | openai | none
-	VoyageAPIKey        string
-	EmbeddingsModel     string
+	// AIVision says the models behind the instance's OpenAI-compatible endpoint
+	// (AI_PROVIDER=openai) see pictures (AI_VISION). Claude models always do; OpenRouter's
+	// catalog says which of its models do (contracts/agent.md "Pictures").
+	AIVision bool
+	// OCRTesseract is the OCR program that reads the text in pictures visitors send
+	// (OCR_TESSERACT): "" looks for tesseract on PATH, "off" turns OCR off, anything else is
+	// its path. OCRLangs are its languages, tesseract names joined with + (OCR_LANGS).
+	OCRTesseract     string
+	OCRLangs         string
+	EmbeddingsDriver string // openrouter | voyage | openai | none
+	VoyageAPIKey     string
+	EmbeddingsModel  string
 	// AIUsageMarkup multiplies a call's provider cost into what the workspace pays when
 	// billing is on (contracts/billing.md "Metered usage").
 	AIUsageMarkup float64
@@ -367,6 +383,16 @@ func (c *Config) AdminOrigin() string {
 // CollabGooglePush reports whether Gmail accounts sync on Gmail's push as well as on a timer.
 func (c *Config) CollabGooglePush() bool {
 	return c.CollabGooglePubSubTopic != "" && c.CollabGooglePubSubServiceAccount != ""
+}
+
+// ImportCopyLimit is the most bytes one import keeps of what it read from the other
+// product, to resume from; 0 keeps none. opendesk Cloud never keeps one: its workers have
+// no disk of their own that outlives them.
+func (c *Config) ImportCopyLimit() int64 {
+	if c.BillingEnabled() {
+		return 0
+	}
+	return int64(max(c.ImportCopyMaxMB, 0)) << 20
 }
 
 // BillingEnabled reports whether plans, limits and the AI balance are enforced.
@@ -585,6 +611,9 @@ func Load() (*Config, error) {
 		AIFastModel:         env("AI_FAST_MODEL", ""),
 		AIModels:            envList("AI_MODELS"),
 		AIAgentInstructions: strings.TrimSpace(strings.ReplaceAll(env("AI_AGENT_INSTRUCTIONS", ""), "\r\n", "\n")),
+		AIVision:            envBool("AI_VISION", false),
+		OCRTesseract:        strings.TrimSpace(env("OCR_TESSERACT", "")),
+		OCRLangs:            env("OCR_LANGS", ocr.DefaultLangs),
 		EmbeddingsDriver:    env("EMBEDDINGS_DRIVER", ""),
 		VoyageAPIKey:        env("VOYAGE_API_KEY", ""),
 		EmbeddingsModel:     env("EMBEDDINGS_MODEL", ""),
@@ -611,6 +640,11 @@ func Load() (*Config, error) {
 	if utf8.RuneCountInString(c.AIAgentInstructions) > MaxAIAgentInstructions {
 		return nil, fmt.Errorf("AI_AGENT_INSTRUCTIONS must be at most %d characters", MaxAIAgentInstructions)
 	}
+	langs, ok := ocr.ValidLangs(c.OCRLangs)
+	if !ok {
+		return nil, errors.New("OCR_LANGS must be tesseract language names joined with +, such as eng+deu")
+	}
+	c.OCRLangs = langs
 	if c.AIProvider == "" {
 		switch {
 		case c.OpenRouterAPIKey != "":
@@ -623,6 +657,8 @@ func Load() (*Config, error) {
 			c.AIProvider = "none"
 		}
 	}
+	// Codes by email are of no use where platform mail only reaches the log.
+	c.EmailSignIn = envBool("EMAIL_SIGN_IN", c.MailDriver != "log" || !c.IsProduction())
 	if c.AIProvider == "openrouter" {
 		if c.OpenRouterAPIKey == "" {
 			return nil, fmt.Errorf("AI_PROVIDER=openrouter needs OPENROUTER_API_KEY")
@@ -705,6 +741,7 @@ func Load() (*Config, error) {
 	c.MailhostISPDB = envBool("MAILHOST_ISPDB", c.BillingEnabled())
 	c.MailboxIMAP = envBool("MAILBOX_IMAP", true)
 	c.MailboxSystemSend = envBool("MAILBOX_SYSTEM_SEND", true)
+	c.ImportCopyMaxMB = envInt("IMPORT_COPY_MAX_MB", 5120)
 	c.MemberDirectAdd = envBool("MEMBER_DIRECT_ADD", !c.BillingEnabled())
 	c.Collab = envBool("COLLAB", true)
 	c.CollabIMAP = envBool("COLLAB_IMAP", true)

@@ -164,6 +164,10 @@
       "error": "Couldn't change the key's bot"
     },
     "notes": "Add notes",
+    "draft": "Draft replies and forwards",
+    "draftHint": "The key reads and drafts only in these accounts. They were picked when the agent connected.",
+    "send": "Send mail, asking you first",
+    "sendHint": "Choose the accounts this key can send from. Your AI app shows you each email and sends it only after you say yes.",
     "organize": {
       "label": "Organize mail",
       "accounts": "Mail accounts",
@@ -200,6 +204,7 @@
         "read": "read only",
         "subscribe": "live events (subscribe)",
         "draft": "drafts replies as you",
+        "send": "sends mail, asking you first",
         "organize": "organizes mail",
         "notes": "adds internal notes",
         "draftOrganize": "drafts replies and organizes mail"
@@ -207,6 +212,7 @@
       "word": {
         "subscribe": "subscribe",
         "draft": "drafts as you",
+        "send": "send",
         "organize": "organize",
         "notes": "add notes",
         "draftOrganize": "draft and organize"
@@ -406,6 +412,8 @@
     "introPlaceholder": "Ask us anything. We'll reply here, and by email if you leave one.",
     "chatWelcome": "Welcome text in a new chat",
     "chatWelcomeHint": "Shows the greeting and intro at the top of a new chat. Off, the chat opens empty.",
+    "talkToPerson": "“Talk to a person” button",
+    "talkToPersonHint": "Shows under the AI agent's replies, so a visitor can hand the chat to your team. Off, visitors can still ask for a person in their own words.",
     "requireEmail": "Ask for an email first",
     "requireEmailHint": "Visitors leave an address before chatting, so you can follow up by email.",
     "origins": "Allowed sites",

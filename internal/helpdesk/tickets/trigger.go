@@ -128,7 +128,7 @@ func triggerTx(ctx context.Context, d *deps.Deps, a jobs.TicketTriggerArgs, key 
 		}
 		// After auto-assignment: only a ticket still nobody's is announced.
 		if a.Trigger == jobs.TriggerTicketCreated {
-			if err := notifyNewTicket(ctx, tx, d, a.WorkspaceID, a.TicketID, a.MessageID, a.ActorUserID); err != nil {
+			if err := announceNewTicket(ctx, tx, d, a); err != nil {
 				return err
 			}
 		}
@@ -334,6 +334,7 @@ func (r *triggerRun) run(ctx context.Context, list []automation, trigger string,
 type facts struct {
 	subject, body, fromEmail, channel, mailboxID, priority, status string
 	sentiment, severity                                            string
+	progress, ownStatus                                            string // progress when open; the workspace's own status by id
 	assigneeID, teamID, brandID, widgetID, receivedAt              string
 	decided                                                        map[string]float64
 	tags                                                           []string
@@ -360,14 +361,15 @@ type callFacts struct {
 func (r *triggerRun) facts(ctx context.Context, messageID *uuid.UUID) (facts, error) {
 	var f facts
 	var mailbox *uuid.UUID
-	err := r.tx.QueryRow(ctx, `SELECT t.subject, t.channel, t.mailbox_id, t.priority, COALESCE(t.severity, 'none'), t.status, t.spam, c.email,
+	var started *time.Time
+	err := r.tx.QueryRow(ctx, `SELECT t.subject, t.channel, t.mailbox_id, t.priority, COALESCE(t.severity, 'none'), t.status, t.started_at, COALESCE(t.custom_status_id::text, ''), t.spam, c.email,
 		COALESCE(t.custom->>'ai_sentiment', ''),
 		COALESCE((SELECT array_agg(g.name) FROM ticket_tags tt JOIN tags g ON g.id = tt.tag_id WHERE tt.ticket_id = t.id), '{}'),
 		t.fields, COALESCE(c.fields, '{}'),
 		COALESCE(t.assignee_id::text, 'none'), COALESCE(t.team_id::text, 'none'), t.brand_id::text, COALESCE(t.widget_id::text, 'none'), t.received_at
 		FROM tickets t LEFT JOIN contacts c ON c.id = t.contact_id AND c.workspace_id = t.workspace_id
 		WHERE t.workspace_id = $1 AND t.id = $2`, r.wid, r.tid).
-		Scan(&f.subject, &f.channel, &mailbox, &f.priority, &f.severity, &f.status, &f.spam, &f.contactEmail, &f.sentiment, &f.tags,
+		Scan(&f.subject, &f.channel, &mailbox, &f.priority, &f.severity, &f.status, &started, &f.ownStatus, &f.spam, &f.contactEmail, &f.sentiment, &f.tags,
 			&f.fields, &f.contactFields, &f.assigneeID, &f.teamID, &f.brandID, &f.widgetID, &f.receivedAt)
 	if err != nil {
 		return f, err
@@ -381,6 +383,9 @@ func (r *triggerRun) facts(ctx context.Context, messageID *uuid.UUID) (facts, er
 		}
 	}
 	f.defs = r.defs
+	if p := domain.ProgressOf(f.status, started); p != nil {
+		f.progress = *p
+	}
 	if mailbox != nil {
 		f.mailboxID = mailbox.String()
 	}
@@ -516,7 +521,14 @@ func match(c hd.Condition, f facts) bool {
 	case "severity":
 		v = f.severity
 	case "status":
+		// A status holds for what is within it too: open for a new ticket, on_hold for one in
+		// a status of the workspace's own.
 		v = f.status
+		for _, finer := range []string{f.progress, f.ownStatus} {
+			if finer != "" && strings.EqualFold(strings.TrimSpace(c.Value), finer) {
+				v = finer
+			}
+		}
 	case "sentiment":
 		v = f.sentiment
 	case "assignee_id":
@@ -628,7 +640,18 @@ func (r *triggerRun) apply(ctx context.Context, a automation, f facts, trigger s
 		switch act.Type {
 		case "set_status":
 			v := act.Value
-			patch.Status = &v
+			patch.Status, patch.Progress, patch.CustomStatus = nil, nil, Opt[uuid.UUID]{}
+			switch id, err := uuid.Parse(v); {
+			case err == nil:
+				// A status deleted since the run began is skipped.
+				if hd.CheckRef(ctx, r.tx, r.wid, "ticket_status", id) == nil {
+					patch.CustomStatus = Opt[uuid.UUID]{Set: true, Value: id}
+				}
+			case slices.Contains(domain.Progresses, v):
+				patch.Progress = &v
+			default:
+				patch.Status = &v
+			}
 		case "set_priority":
 			v := act.Value
 			patch.Priority = &v
@@ -1125,6 +1148,42 @@ const (
 	newTicketMax       = 50
 )
 
+// announceNewTicket tells people about a new ticket now, or queues it for when
+// settings.new_ticket_notify_delay has passed.
+func announceNewTicket(ctx context.Context, tx pgx.Tx, d *deps.Deps, a jobs.TicketTriggerArgs) error {
+	s, err := hd.LoadSettings(ctx, tx, a.WorkspaceID)
+	if err != nil {
+		return err
+	}
+	delay := s.NewTicketDelay()
+	if delay <= 0 {
+		return notifyNewTicket(ctx, tx, d, a.WorkspaceID, a.TicketID, a.MessageID, a.ActorUserID)
+	}
+	_, err = d.Jobs.InsertTx(ctx, tx, jobs.NewTicketNotifyArgs{WorkspaceID: a.WorkspaceID, TicketID: a.TicketID,
+		MessageID: a.MessageID, ActorUserID: a.ActorUserID}, &river.InsertOpts{ScheduledAt: time.Now().Add(delay), MaxAttempts: 5})
+	return err
+}
+
+// NewTicketNotifyWorker runs helpdesk.new_ticket_notify jobs.
+type NewTicketNotifyWorker struct {
+	river.WorkerDefaults[jobs.NewTicketNotifyArgs]
+	D *deps.Deps
+}
+
+func (w *NewTicketNotifyWorker) Work(ctx context.Context, job *river.Job[jobs.NewTicketNotifyArgs]) error {
+	return RunNewTicketNotify(ctx, w.D, job.Args)
+}
+
+// RunNewTicketNotify announces a held new ticket to whoever should hear of it now.
+func RunNewTicketNotify(ctx context.Context, d *deps.Deps, a jobs.NewTicketNotifyArgs) error {
+	if suspended, err := domain.WorkspaceSuspended(ctx, d.DB.Pool, a.WorkspaceID); err != nil || suspended {
+		return err
+	}
+	return d.DB.Tx(ctx, func(tx pgx.Tx) error {
+		return notifyNewTicket(ctx, tx, d, a.WorkspaceID, a.TicketID, a.MessageID, a.ActorUserID)
+	})
+}
+
 // notifyNewTicket tells people about a new ticket nobody is assigned to, with what its
 // first message says.
 func notifyNewTicket(ctx context.Context, tx pgx.Tx, d *deps.Deps, wid, tid uuid.UUID, messageID, actor *uuid.UUID) error {
@@ -1163,8 +1222,8 @@ func notifyNewTicket(ctx context.Context, tx pgx.Tx, d *deps.Deps, wid, tid uuid
 }
 
 // unassignedAudience is who hears about a ticket nobody is assigned to, by
-// settings.new_ticket_notify, never actor. Spam, a solved or closed ticket, and one the
-// answer bot is answering have none: the bot's handoff notifies (ai_handoff).
+// settings.new_ticket_notify, never actor. Spam, a solved or closed ticket, one with a label
+// of settings.new_ticket_quiet_labels, and one the answer bot is answering have none: the bot's handoff notifies (ai_handoff).
 func unassignedAudience(ctx context.Context, tx pgx.Tx, d *deps.Deps, wid, tid uuid.UUID, actor *uuid.UUID) (recipients []uuid.UUID, channel string, contact *uuid.UUID, err error) {
 	s, err := hd.LoadSettings(ctx, tx, wid)
 	if err != nil {
@@ -1192,6 +1251,17 @@ func unassignedAudience(ctx context.Context, tx pgx.Tx, d *deps.Deps, wid, tid u
 	}
 	if v, _ := custom["ai_handoff"].(bool); v {
 		return nil, "", nil, nil
+	}
+	if len(s.NewTicketQuietLabels) > 0 {
+		var quiet bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM ticket_tags tt JOIN tags g ON g.id = tt.tag_id
+			WHERE tt.ticket_id = $1 AND g.workspace_id = $2
+			AND lower(g.name) IN (SELECT lower(n) FROM unnest($3::text[]) n))`, tid, wid, s.NewTicketQuietLabels).Scan(&quiet); err != nil {
+			return nil, "", nil, err
+		}
+		if quiet {
+			return nil, "", nil, nil
+		}
 	}
 	if bot, err := botAnswers(ctx, tx, d, s, wid, team, mailbox, contact, channel); err != nil || bot {
 		return nil, "", nil, err

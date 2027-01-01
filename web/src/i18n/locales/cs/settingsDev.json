@@ -166,6 +166,10 @@
       "error": "Bota klíče se nepodařilo změnit"
     },
     "notes": "Přidat poznámky",
+    "draft": "Připravovat odpovědi a přeposílání",
+    "draftHint": "Klíč čte a připravuje koncepty jen v těchto účtech. Byly vybrány při připojení agenta.",
+    "send": "Odesílat e-maily po vašem potvrzení",
+    "sendHint": "Vyberte účty pro odesílání. Vaše AI aplikace vám každý e-mail ukáže a odešle ho, až když souhlasíte.",
     "organize": {
       "label": "Třídit poštu",
       "accounts": "Poštovní účty",
@@ -202,6 +206,7 @@
         "read": "pouze čtení",
         "subscribe": "živé události (odběr)",
         "draft": "připravuje koncepty odpovědí vaším jménem",
+        "send": "odesílá e-maily po vašem potvrzení",
         "organize": "třídí poštu",
         "notes": "přidává interní poznámky",
         "draftOrganize": "připravuje koncepty a třídí poštu"
@@ -209,6 +214,7 @@
       "word": {
         "subscribe": "odběr",
         "draft": "připravuje koncepty vaším jménem",
+        "send": "odesílání",
         "organize": "třídění",
         "notes": "poznámky",
         "draftOrganize": "koncepty a třídění"
@@ -418,6 +424,8 @@
     "introPlaceholder": "Zeptejte se nás na cokoli. Odpovíme zde, a pokud uvedete e-mail, tak i na něj.",
     "chatWelcome": "Uvítací text v novém chatu",
     "chatWelcomeHint": "Zobrazí pozdrav a úvod v horní části nového chatu. Při vypnutí se chat otevře prázdný.",
+    "talkToPerson": "Tlačítko „Promluvit si s člověkem“",
+    "talkToPersonHint": "Zobrazuje se pod odpověďmi AI agenta, aby návštěvník mohl chat předat vašemu týmu. Při vypnutí si návštěvníci stále mohou o člověka říct vlastními slovy.",
     "requireEmail": "Nejprve požádat o e-mail",
     "requireEmailHint": "Návštěvníci před chatováním zanechají adresu, abyste jim mohli později napsat e-mail.",
     "origins": "Povolené weby",

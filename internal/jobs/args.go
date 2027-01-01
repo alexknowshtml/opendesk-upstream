@@ -142,6 +142,17 @@ type TicketTriggerArgs struct {
 
 func (TicketTriggerArgs) Kind() string { return "helpdesk.ticket_trigger" }
 
+// NewTicketNotifyArgs announces a new ticket nobody is assigned to once
+// settings.new_ticket_notify_delay has passed; who hears is decided then.
+type NewTicketNotifyArgs struct {
+	WorkspaceID uuid.UUID  `json:"workspace_id"`
+	TicketID    uuid.UUID  `json:"ticket_id"`
+	MessageID   *uuid.UUID `json:"message_id,omitempty"`
+	ActorUserID *uuid.UUID `json:"actor_user_id,omitempty"`
+}
+
+func (NewTicketNotifyArgs) Kind() string { return "helpdesk.new_ticket_notify" }
+
 // WebhookDispatchArgs fans one event out to matching webhooks. Owner: core.
 type WebhookDispatchArgs struct {
 	WorkspaceID uuid.UUID `json:"workspace_id"`
@@ -481,7 +492,7 @@ type ImportUndoArgs struct {
 
 func (ImportUndoArgs) Kind() string { return "import.undo" }
 
-// ImportSweepArgs removes import credentials and files that are no longer needed
+// ImportSweepArgs removes import credentials, files and local copies that are no longer needed
 // (contracts/imports.md "Security"). Owner: helpdesk.
 type ImportSweepArgs struct{}
 
@@ -585,6 +596,13 @@ func (CustomerPortalCleanupArgs) Kind() string { return "helpdesk.customer_porta
 type WikiTrashPurgeArgs struct{}
 
 func (WikiTrashPurgeArgs) Kind() string { return "wiki.trash_purge" }
+
+// WidgetPendingMergesArgs merges the chat visitors who verified another contact's address
+// into that contact once their chats have gone quiet (contracts/api.md "Merging on
+// verification"). Owner: helpdesk.
+type WidgetPendingMergesArgs struct{}
+
+func (WidgetPendingMergesArgs) Kind() string { return "widget.pending_merges" }
 
 // WikiRemindersArgs sends the wiki reminders that are due (contracts/wiki.md "Reminders").
 // Owner: helpdesk.

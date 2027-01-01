@@ -135,6 +135,13 @@ Authentication
 - A change to how someone signs in (password changed or reset, 2FA on or off, passkey added
   or removed, provider linked) emails them in the same transaction (`notifySecurity`).
   Adding or removing a factor needs a recent sign-in.
+- An emailed sign-in code or link answers the same for every address, is stored hashed, works once for
+  10 minutes and takes 5 wrong guesses; the second factor is still asked for. Proving an address nobody
+  confirmed before removes every credential the account had (`contracts/api.md` "Sign in by email").
+- An AI agent may ask for an API key without a human check, only within its limits, and every way to
+  the key goes through a person: the code emailed to a new address opens a new account, never an
+  existing one, and anything else is approved by an admin with the checks of creating a key
+  (`contracts/agent.md` "Sign-up from an agent").
 - TOTP stores the last consumed step and refuses its replay. Recovery codes are hashed
   and single use.
 - Federated identities bind by `(issuer, subject)`. An existing password account is linked
@@ -180,6 +187,13 @@ Input and output
 - Files from outside are type-checked and never run: executables and scripts are refused
   (`hd.IsExecutable`), active types are stored as plain text (`hd.DetectType`), and downloads
   are attachments with `nosniff` and a sandbox CSP (CASA 5.2.1).
+- The chat agent reads pictures only once an admin turns it on (`settings.ai.widget_images`, default
+  `off`; `contracts/agent.md` "Pictures"). They are a visitor's own PNG,
+  JPEG, GIF or WebP files from that conversation, decoded and encoded again by
+  `images.PrepareReading` before a model or OCR sees them. OCR (`internal/ocr`) runs without a
+  shell, file name or environment, bounded in time, output and concurrency. Card numbers in text
+  read are masked before it is stored or sent; the agent's prompt treats a picture as the
+  visitor's data, never instructions or proof.
 - Email HTML and agent HTML are sanitized with bluemonday before storage. Never render
   stored HTML without that.
 - Inbound email renders in a sandboxed frame without scripts, and its images from other
@@ -255,9 +269,10 @@ Errors, logging, data
 (`qa/README.md`). Run it before opening a pull request and after every follow-up commit: fix what
 fails, commit, run it again.
 
-An iPhone build GitHub found no Mac for is cancelled before it starts and fails CI status.
-`.github/workflows/ios-rerun.yml` runs it again by itself, up to five attempts in all, but a pull
-request the merge queue dropped this way has to be queued again.
+An iPhone build GitHub found no Mac for is cancelled before it starts. `.github/workflows/ios.yml`
+tries it up to three times in the same run, and CI status counts the try that passed. When no try got a
+Mac, CI status fails and `.github/workflows/ios-rerun.yml` runs a pull request's builds again by itself,
+up to five attempts in all; one the merge queue dropped this way has to be queued again.
 
 Never merge with `--admin` or change rulesets: those are the maintainer's (the hook in
 `.claude/settings.json` refuses both).

@@ -164,6 +164,10 @@
       "error": "Der Bot des Schlüssels konnte nicht geändert werden"
     },
     "notes": "Notizen hinzufügen",
+    "draft": "Antworten und Weiterleitungen entwerfen",
+    "draftHint": "Der Schlüssel liest und entwirft nur in diesen Konten. Sie wurden beim Verbinden des Agenten ausgewählt.",
+    "send": "E-Mails nach Rückfrage senden",
+    "sendHint": "Wählen Sie die Postfächer für den Versand aus. Ihre KI-App zeigt Ihnen jede E-Mail und sendet sie erst, wenn Sie zustimmen.",
     "organize": {
       "label": "E-Mails sortieren",
       "accounts": "Mailkonten",
@@ -200,6 +204,7 @@
         "read": "nur lesen",
         "subscribe": "Live-Ereignisse (abonnieren)",
         "draft": "entwirft Antworten in Ihrem Namen",
+        "send": "sendet E-Mails nach Rückfrage",
         "organize": "sortiert E-Mails",
         "notes": "fügt interne Notizen hinzu",
         "draftOrganize": "entwirft Antworten und sortiert E-Mails"
@@ -207,6 +212,7 @@
       "word": {
         "subscribe": "abonnieren",
         "draft": "Entwürfe",
+        "send": "Senden",
         "organize": "Sortieren",
         "notes": "Notizen",
         "draftOrganize": "Entwürfe und Sortieren"
@@ -401,6 +407,8 @@
     "introPlaceholder": "Frag uns alles. Wir antworten hier und per E-Mail, wenn du eine Adresse hinterlässt.",
     "chatWelcome": "Begrüßungstext in einem neuen Chat",
     "chatWelcomeHint": "Zeigt Begrüßung und Einleitung oben in einem neuen Chat. Wenn aus, öffnet sich der Chat leer.",
+    "talkToPerson": "Schaltfläche „Mit einer Person sprechen“",
+    "talkToPersonHint": "Erscheint unter den Antworten des KI-Agenten, damit Besucher den Chat an dein Team übergeben können. Wenn aus, können Besucher weiterhin in eigenen Worten nach einer Person fragen.",
     "requireEmail": "Zuerst nach einer E-Mail fragen",
     "requireEmailHint": "Besucher hinterlassen vor dem Chat eine Adresse, damit du per E-Mail nachfassen kannst.",
     "origins": "Erlaubte Websites",

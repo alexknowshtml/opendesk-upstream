@@ -68,7 +68,21 @@ function config(ws: WsData): AIConfig {
     assistant_name: ASSISTANT_NAME,
     decisions: decisionsOnOwnKey(ws) ? { provider: "typesafe", model: "jev-latest", connected: true } : decisionEngine(),
     decisions_own_key: decisionsOnOwnKey(ws),
+    pictures: picturesSupport(ws),
   };
+}
+
+/**
+ * What widget_images can use (contracts/agent.md "Pictures"): the agent's model sees pictures
+ * unless it is a text-only one or a workspace's own OpenAI-compatible endpoint, and the
+ * instance reads their text unless `?mock_ocr=off` (an instance without tesseract).
+ */
+export function picturesSupport(ws: WsData): { vision: boolean; ocr: boolean } {
+  const key = aiKeyOf(ws);
+  const widget = effectiveModels(ws).widget;
+  const vision = key?.kind === "anthropic" || (key?.kind !== "openai" && !/^(deepseek|z-ai)\//.test(widget));
+  const ocr = typeof location === "undefined" || new URLSearchParams(location.search).get("mock_ocr") !== "off";
+  return { vision, ocr };
 }
 
 // ─── Semantic-ish search ────────────────────────────────────────────────────
@@ -259,8 +273,19 @@ function settingsPatch(ctx: Ctx): Partial<AISettings> {
   }
   if ("widget_max_replies" in b) {
     const n = b.widget_max_replies;
-    if (typeof n !== "number" || !Number.isInteger(n) || n < 1 || n > 100) throw invalid("widget_max_replies must be a whole number from 1 to 100");
+    if (typeof n !== "number" || !Number.isInteger(n) || n < 0 || n > 100) throw invalid("widget_max_replies must be a whole number from 0 to 100");
     out.widget_max_replies = n;
+  }
+  if ("widget_contact_hourly_limit" in b) {
+    const n = b.widget_contact_hourly_limit;
+    if (typeof n !== "number" || !Number.isInteger(n) || n < 0 || n > 100) throw invalid("widget_contact_hourly_limit must be a whole number from 0 to 100");
+    out.widget_contact_hourly_limit = n;
+  }
+  for (const k of ["widget_handoff_agent", "widget_handoff_visitor_request", "widget_handoff_needs_human"] as const) {
+    if (!(k in b)) continue;
+    const v = b[k];
+    if (typeof v !== "boolean") throw invalid(`${k} must be true or false`);
+    out[k] = v;
   }
   if ("widget_blocked_topics" in b) {
     const v = b.widget_blocked_topics;
@@ -281,6 +306,10 @@ function settingsPatch(ctx: Ctx): Partial<AISettings> {
   if ("widget_collect_email" in b) {
     if (typeof b.widget_collect_email !== "boolean") throw invalid("widget_collect_email must be true or false");
     out.widget_collect_email = b.widget_collect_email;
+  }
+  if ("widget_images" in b) {
+    if (b.widget_images !== "vision" && b.widget_images !== "ocr" && b.widget_images !== "off") throw invalid("widget_images must be vision, ocr or off");
+    out.widget_images = b.widget_images;
   }
   return out;
 }
