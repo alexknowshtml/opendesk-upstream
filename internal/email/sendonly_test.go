@@ -475,7 +475,7 @@ func TestSystemSendOff(t *testing.T) {
 	if n := w.count(`SELECT count(*) FROM messages WHERE ticket_id = $1`, tk.ID); n != before {
 		t.Fatalf("messages %d, want %d", n, before)
 	}
-	if err := w.s.sendTicketEmail(w.ctx, jobsSendTicketEmail(w.wid, tk.ID, "Got it", "<p>Got it</p>")); err != nil || sends != 0 {
+	if err := w.s.sendTicketEmail(w.ctx, jobsSendTicketEmail(w.wid, tk.ID, "Got it", "<p>Got it</p>"), sendOnce{}); err != nil || sends != 0 {
 		t.Fatalf("auto-reply: %v, %d sent", err, sends)
 	}
 

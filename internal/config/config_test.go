@@ -185,6 +185,17 @@ func TestMemberDirectAdd(t *testing.T) {
 	}
 }
 
+func TestMailboxResendAPI(t *testing.T) {
+	productionEnv(t)
+	if c, err := Load(); err != nil || c.MailboxResendAPI {
+		t.Fatalf("default must be off: %v", err)
+	}
+	t.Setenv("MAILBOX_RESEND_API", "true")
+	if c, err := Load(); err != nil || !c.MailboxResendAPI {
+		t.Fatalf("MAILBOX_RESEND_API=true: %v", err)
+	}
+}
+
 func TestImportCopyLimit(t *testing.T) {
 	productionEnv(t)
 	limit := func() int64 {

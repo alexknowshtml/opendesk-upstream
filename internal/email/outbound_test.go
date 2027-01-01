@@ -473,7 +473,7 @@ func TestSendTicketEmailAutoReply(t *testing.T) {
 	var raw []byte
 	w.s.rawSend = func(_ context.Context, _ string, _ []string, b []byte) error { raw = b; return nil }
 	tk, _ := firstTicket(t, w, m, customer())
-	err := w.s.sendTicketEmail(w.ctx, jobsSendTicketEmail(w.wid, tk.ID, "We got it [#"+itoa(tk.Number)+"]", "<p>Thanks</p>"))
+	err := w.s.sendTicketEmail(w.ctx, jobsSendTicketEmail(w.wid, tk.ID, "We got it [#"+itoa(tk.Number)+"]", "<p>Thanks</p>"), sendOnce{})
 	if err != nil {
 		t.Fatal(err)
 	}

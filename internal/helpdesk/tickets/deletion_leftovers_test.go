@@ -66,6 +66,23 @@ func TestDeletedMessageLeavesNothingBehind(t *testing.T) {
 	}
 }
 
+// A reply already handed to Resend, which has not confirmed it, is not called unsent when it
+// is deleted while it waits.
+func TestDeletedReplyThatMayHaveGoneOut(t *testing.T) {
+	e, ws := newEnv(t)
+	tk := createTicket(t, e, ws, map[string]any{"channel": "api", "kind": "note"})
+	var reply, restored domain.Message
+	e.Do("POST", "/v1/tickets/"+tk.ID.String()+"/messages", ws.Agent.As(ws), map[string]any{"kind": "reply", "body_html": "<p>Oops</p>"}).
+		Want(t, 201).JSON(t, &reply)
+	e.Exec(`UPDATE messages SET delivery_status = 'pending', delivery_meta = '{"resend": {"tried_at": "2026-01-02T03:04:05Z"}}' WHERE id = $1`, reply.ID)
+	path := "/v1/tickets/" + tk.ID.String() + "/messages/" + reply.ID.String()
+	e.Do("DELETE", path, ws.Admin.As(ws), nil).Want(t, 204)
+	e.Do("POST", path+"/restore", ws.Admin.As(ws), nil).Want(t, 200).JSON(t, &restored)
+	if restored.DeliveryStatus != "sent" || restored.DeliveryError != domain.Unconfirmed || restored.DeliveryMeta["unconfirmed"] != true || restored.DeliveryMeta["resend"] != nil {
+		t.Fatalf("restored delivery %q %q %v", restored.DeliveryStatus, restored.DeliveryError, restored.DeliveryMeta)
+	}
+}
+
 // TestPurgeRemovesWhatWasMadeFromIt checks purge also empties Ollie's suggested reply to the
 // message, an action card's summary and arguments, and the ticket's AI summary.
 func TestPurgeRemovesWhatWasMadeFromIt(t *testing.T) {

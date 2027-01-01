@@ -644,7 +644,8 @@ export type Message = {
   /**
    * What the channel's provider reported (contracts/whatsapp.md "Delivery"): a WhatsApp message
    * carries provider_status (sent, delivered, read, failed), provider_error and the template it
-   * was sent from under whatsapp_template.
+   * was sent from under whatsapp_template; an email its sending service never confirmed
+   * carries unconfirmed: true.
    */
   delivery_meta?: Record<string, unknown>;
   /** A reply from the widget AI agent (contracts/agent.md). */

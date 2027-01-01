@@ -819,6 +819,7 @@
     "refused": "Poštovní server tuto zprávu odmítl",
     "bounced": "Vráceno",
     "notDelivered": "Nedoručeno",
+    "unconfirmed": "Nepotvrzeno",
     "loadingOriginal": "Načítání originálu",
     "originalMissing": "Původní zpráva není k dispozici.",
     "showOriginal": "Zobrazit originál",

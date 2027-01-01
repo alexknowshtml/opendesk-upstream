@@ -233,6 +233,11 @@ func (w *pushNotificationWorker) Work(ctx context.Context, job *river.Job[jobs.P
 		nid, wid := a.NotificationID, a.WorkspaceID
 		p := push.Push{Kind: push.KindAlert, Type: typ, NotificationID: &nid, WorkspaceID: &wid, TicketID: ticketID,
 			TicketNumber: number, Badge: badge}
+		// The app's words for the type say the reply did not arrive, which nobody knows of an
+		// unconfirmed one: the phone gets its badge, and the app's list says it right.
+		if b, _ := data["unconfirmed"].(bool); b {
+			p, sub = push.Push{Kind: push.KindBadge, Badge: badge}, ""
+		}
 		phoneErr = w.s.deliverAll(ctx, devs, p, sub)
 	}
 	if len(subs) > 0 {

@@ -43,6 +43,9 @@ type sendError struct {
 	sendAsDenied bool
 	// retryAt is when the provider said to try again (Gmail's rate limit), zero when it did not.
 	retryAt time.Time
+	// unclear: the provider may have taken the message and trying again is safe for now, so
+	// it is not recorded as failed (Resend's API, resendapi.go).
+	unclear bool
 }
 
 func (e *sendError) Error() string { return e.msg }

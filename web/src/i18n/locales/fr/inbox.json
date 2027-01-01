@@ -829,6 +829,7 @@
     "refused": "Le serveur de messagerie a refusé ce message",
     "bounced": "Rejeté",
     "notDelivered": "Non remis",
+    "unconfirmed": "Non confirmé",
     "loadingOriginal": "Chargement de l’original",
     "originalMissing": "Le message original n’est pas disponible.",
     "showOriginal": "Afficher l’original",

@@ -21,22 +21,25 @@ const reasonReplyNotDelivered = "reply_not_delivered"
 // assignee get a reply_not_delivered notification (one written by Ollie, a bot, an API key or
 // the system tells only the assignee, and with no assignee nobody), and a pending, on-hold or
 // solved ticket is open again, as a customer's reply would open it. A closed ticket stays
-// closed (closed is final), and a reply deleted before it went out is not one.
+// closed (closed is final), and a reply deleted before it went out is not one. A reply its
+// sending service never confirmed (delivery_meta.unconfirmed) may have arrived: the same people
+// hear of it, with unconfirmed in the data, and the ticket stays as it is.
 func replyNotDelivered(ctx context.Context, tx pgx.Tx, wid, mid uuid.UUID) error {
 	var tid uuid.UUID
 	var author, assignee *uuid.UUID
-	var byMember bool
+	var byMember, unconfirmed bool
 	var reason, status string
 	var to []string
 	// A reply refused before it went out may have no recipients yet: it was for the contact.
 	err := tx.QueryRow(ctx, `SELECT m.ticket_id, m.author_user_id, m.author_type = 'user' AND NOT m.ai AND m.bot_id IS NULL,
-		m.delivery_error, t.status, t.assignee_id,
+		m.delivery_status = 'sent', m.delivery_error, t.status, t.assignee_id,
 		CASE WHEN cardinality(m.to_emails) > 0 THEN m.to_emails
 			ELSE array_remove(ARRAY[(SELECT c.email FROM contacts c WHERE c.workspace_id = t.workspace_id AND c.id = t.contact_id)], NULL) END
 		FROM messages m JOIN tickets t ON t.workspace_id = m.workspace_id AND t.id = m.ticket_id
 		WHERE m.workspace_id = $1 AND m.id = $2 AND m.kind = 'reply' AND m.thread_id IS NULL AND m.direction = 'outbound'
-			AND m.delivery_status IN ('bounced', 'failed') AND t.deleted_at IS NULL
-		FOR UPDATE OF t`, wid, mid).Scan(&tid, &author, &byMember, &reason, &status, &assignee, &to)
+			AND (m.delivery_status IN ('bounced', 'failed') OR m.delivery_status = 'sent' AND m.delivery_meta @> '{"unconfirmed": true}' AND m.deleted_at IS NULL)
+			AND t.deleted_at IS NULL
+		FOR UPDATE OF t`, wid, mid).Scan(&tid, &author, &byMember, &unconfirmed, &reason, &status, &assignee, &to)
 	if db.IsNotFound(err) {
 		return nil
 	}
@@ -58,11 +61,14 @@ func replyNotDelivered(ctx context.Context, tx pgx.Tx, wid, mid uuid.UUID) error
 	}
 	for _, uid := range notify {
 		data := map[string]any{"message_id": mid.String(), "to": strings.Join(to, ", "), "reason": reason}
+		if unconfirmed {
+			data["unconfirmed"] = true
+		}
 		if err := hd.Notify(ctx, tx, wid, uid, hd.NotifyReplyNotDelivered, &tid, data); err != nil {
 			return err
 		}
 	}
-	if status != domain.StatusPending && status != domain.StatusOnHold && status != domain.StatusSolved {
+	if unconfirmed || status != domain.StatusPending && status != domain.StatusOnHold && status != domain.StatusSolved {
 		return nil
 	}
 	if _, err := tx.Exec(ctx, `UPDATE tickets SET status = 'open', solved_at = NULL, snoozed_until = NULL, updated_at = now()

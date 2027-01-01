@@ -114,6 +114,7 @@
       "sla": "SLA breached",
       "scheduledReplyFailed": "Your scheduled reply was not sent",
       "replyNotDelivered": "A reply was not delivered",
+      "replyUnconfirmed": "A reply was not confirmed and may not have arrived",
       "handoff": "{{who}} asked for a person",
       "handoffAnon": "A customer asked for a person",
       "other": "Notification",

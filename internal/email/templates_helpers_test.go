@@ -36,7 +36,7 @@ func (w *world) sendQueued(t *testing.T) []*enmime.Envelope {
 	w.s.rawSend = func(_ context.Context, _ string, _ []string, raw []byte) error { sent = append(sent, raw); return nil }
 	defer func() { w.s.rawSend = prev }()
 	for _, a := range list {
-		if err := w.s.sendTicketEmail(w.ctx, a); err != nil {
+		if err := w.s.sendTicketEmail(w.ctx, a, sendOnce{}); err != nil {
 			t.Fatal(err)
 		}
 	}

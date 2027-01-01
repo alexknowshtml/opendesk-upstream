@@ -166,6 +166,9 @@ type Config struct {
 	// sends through the platform mailer sends nothing until it connects one. opendesk
 	// Cloud turns it off.
 	MailboxSystemSend bool
+	// MailboxResendAPI sends mailboxes set up with smtp.resend.com through Resend's HTTP
+	// API, which keeps In-Reply-To and References (MAILBOX_RESEND_API, default off).
+	MailboxResendAPI bool
 	// MemberDirectAdd lets an admin, or an API key with members:write, add a member by email
 	// without an invitation they accept (MEMBER_DIRECT_ADD). On by default where one
 	// organization runs the instance, off with billing configured: accounts are then shared by
@@ -741,6 +744,7 @@ func Load() (*Config, error) {
 	c.MailhostISPDB = envBool("MAILHOST_ISPDB", c.BillingEnabled())
 	c.MailboxIMAP = envBool("MAILBOX_IMAP", true)
 	c.MailboxSystemSend = envBool("MAILBOX_SYSTEM_SEND", true)
+	c.MailboxResendAPI = envBool("MAILBOX_RESEND_API", false)
 	c.ImportCopyMaxMB = envInt("IMPORT_COPY_MAX_MB", 5120)
 	c.MemberDirectAdd = envBool("MEMBER_DIRECT_ADD", !c.BillingEnabled())
 	c.Collab = envBool("COLLAB", true)
