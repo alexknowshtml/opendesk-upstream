@@ -231,12 +231,24 @@ func ownList(listID string, addrs []string) bool {
 // groupSender is the person who wrote a message that one of the mailbox's own groups
 // passed on under the group's name ("'Ann' via info" <info@example.com>), which a group
 // does for senders whose domain forbids others to send as them. Google Groups names the
-// writer in X-Original-Sender. It returns "" for any other message.
+// writer in X-Original-Sender and the checks their mail passed on its way in in
+// X-Original-Authentication-Results. It writes each below the headers the mail arrived
+// with, so a message with more than one names nobody, nor does one whose writer failed
+// DMARC at the group. It returns "" for any other message.
 func groupSender(pm *parsedMail, self, own []string) (addr, name string) {
 	if !ownList(pm.header("List-Id"), self) || !slicesContainsFold(self, pm.FromAddr) {
 		return "", ""
 	}
-	addr = strings.ToLower(strings.Trim(strings.TrimSpace(pm.header("X-Original-Sender")), "<>"))
+	writers, checks := pm.headerValues("X-Original-Sender"), pm.headerValues("X-Original-Authentication-Results")
+	if len(writers) != 1 || len(checks) > 1 {
+		return "", ""
+	}
+	if len(checks) == 1 {
+		if _, clauses := splitAuthResults(checks[0]); readResults(clauses)["dmarc"].value == "fail" {
+			return "", ""
+		}
+	}
+	addr = strings.ToLower(strings.Trim(strings.TrimSpace(writers[0]), "<>"))
 	if !validAddress(addr) || slicesContainsFold(self, addr) || slicesContainsFold(own, addr) {
 		return "", ""
 	}

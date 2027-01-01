@@ -475,7 +475,7 @@ func TestOwnGroupRewrittenSender(t *testing.T) {
 	id := "<grp" + crypto.RandomString(6) + "@customer.test>"
 	group := "Authentication-Results: mx.in.test; spf=pass; dmarc=pass header.from=acme.test\r\nFrom: \"'Dee Writer' via info\" <info@acme.test>\r\nReply-To: Dee Writer <" + writer + ">\r\nTo: " + m.Email +
 		"\r\nPrecedence: list\r\nMailing-list: list info@acme.test\r\nList-ID: <info.acme.test>\r\nX-Original-Sender: " + writer +
-		"\r\nSubject: Community night\r\nMessage-ID: " + id + "\r\n\r\nHello there\r\n"
+		"\r\nDate: Thu, 31 Dec 2026 10:00:00 +0100\r\nSubject: Community night\r\nMessage-ID: " + id + "\r\n\r\nHello there\r\n"
 	if st, reason := w.inbound(w.receive(m, group)); st != "processed" {
 		t.Fatalf("group copy: %s %s", st, reason)
 	}
@@ -486,7 +486,7 @@ func TestOwnGroupRewrittenSender(t *testing.T) {
 	if from != writer || name != "Dee Writer" {
 		t.Fatalf("customer is %q %q, want the writer", from, name)
 	}
-	direct := "From: Dee Writer <" + writer + ">\r\nTo: info@acme.test\r\nSubject: Community night\r\nMessage-ID: " + id + "\r\n\r\nHello there\r\n"
+	direct := "From: Dee Writer <" + writer + ">\r\nTo: info@acme.test\r\nDate: Thu, 31 Dec 2026 10:00:00 +0100\r\nSubject: Community night\r\nMessage-ID: " + id + "\r\n\r\nHello there\r\n"
 	if st, reason := w.inbound(w.receive(m, direct)); st != "ignored" || reason != "duplicate" {
 		t.Fatalf("direct copy after the group's: %s %s", st, reason)
 	}
@@ -516,9 +516,9 @@ func TestOwnGroupCopyAfterDirect(t *testing.T) {
 	})
 	writer := customer()
 	id := "<grp" + crypto.RandomString(6) + "@customer.test>"
-	w.receive(m, "From: Dee Writer <"+writer+">\r\nTo: info@acme.test\r\nSubject: Hi\r\nMessage-ID: "+id+"\r\n\r\nHello\r\n")
+	w.receive(m, "From: Dee Writer <"+writer+">\r\nTo: info@acme.test\r\nDate: Thu, 31 Dec 2026 10:00:00 +0100\r\nSubject: Hi\r\nMessage-ID: "+id+"\r\n\r\nHello\r\n")
 	group := "Authentication-Results: mx.in.test; spf=pass; dmarc=pass header.from=acme.test\r\nFrom: \"'Dee Writer' via info\" <info@acme.test>\r\nReply-To: Dee Writer <" + writer + ">\r\nTo: info@acme.test" +
-		"\r\nPrecedence: list\r\nList-ID: <info.acme.test>\r\nX-Original-Sender: " + writer + "\r\nSubject: Hi\r\nMessage-ID: " + id + "\r\n\r\nHello\r\n"
+		"\r\nPrecedence: list\r\nList-ID: <info.acme.test>\r\nX-Original-Sender: " + writer + "\r\nDate: Thu, 31 Dec 2026 10:00:00 +0100\r\nSubject: Hi\r\nMessage-ID: " + id + "\r\n\r\nHello\r\n"
 	if st, reason := w.inbound(w.receive(m, group)); st != "ignored" || reason != "duplicate" {
 		t.Fatalf("group copy after the direct one: %s %s", st, reason)
 	}
@@ -540,5 +540,79 @@ func TestOwnGroupSenderNeedsAuth(t *testing.T) {
 	}
 	if n := w.count(`SELECT count(*) FROM messages WHERE workspace_id = $1 AND from_email = $2`, w.wid, victim); n != 0 {
 		t.Fatalf("unauthenticated group headers named the victim on %d messages", n)
+	}
+}
+
+// groupCopy is a message as Google Groups passes it on for a sender whose domain forbids
+// others to send as them: the headers it adds come after the ones the mail arrived with.
+func groupCopy(writer, id, date, arrived, checks, body string) string {
+	return "Authentication-Results: mx.in.test; dkim=pass header.i=@acme.test; spf=pass smtp.mailfrom=info+bncBDL4XL646QOBBKORS27QMGQEL2FQL2Y@acme.test; dmarc=pass (p=NONE sp=NONE dis=NONE) header.from=acme.test\r\n" +
+		"Date: " + date + "\r\nTo: Support <info@acme.test>\r\nFrom: \"'Bode Writer (BSH)' via Acme info\" <info@acme.test>\r\nSubject: [info] Question\r\nMessage-ID: " + id + "\r\n" + arrived +
+		"MIME-Version: 1.0\r\nContent-Type: text/plain; charset=\"UTF-8\"\r\nX-Original-Sender: " + writer + "\r\nX-Original-Authentication-Results: gmr-mx.google.com; dkim=pass header.i=@customer.test header.s=s1;       spf=pass (google.com: domain of " + writer +
+		" designates 192.0.2.7 as permitted sender) smtp.mailfrom=" + writer + "; dmarc=" + checks + " header.from=customer.test\r\nX-Original-From: \"Bode Writer (BSH)\" <" + writer + ">\r\nReply-To: \"Bode Writer (BSH)\" <" + writer +
+		">\r\nPrecedence: list\r\nMailing-list: list info@acme.test; contact info+owners@acme.test\r\nList-ID: <info.acme.test>\r\nX-Google-Group-Id: 1040203\r\nList-Post: <https://groups.google.com/a/acme.test/group/info/post>, <mailto:info@acme.test>\r\n\r\n" +
+		body + "\r\n\r\n-- \r\nYou received this message because you are subscribed to the Google Groups \"Acme info\" group.\r\n"
+}
+
+// The headers Google Groups writes name the writer, and the group's footer and subject
+// prefix do not make the copy sent straight to the mailbox a second message.
+func TestGoogleGroupCopy(t *testing.T) {
+	w := newWorld(t)
+	m := w.mailbox(InboundForwarding, OutboundSystem, func(m *mailboxRow, _ *credentials) {
+		m.Aliases = []string{"info@acme.test"}
+	})
+	const date = "Thu, 31 Dec 2026 10:00:00 +0100"
+	writer, id := customer(), "<gg"+crypto.RandomString(8)+"@customer.test>"
+	if st, reason := w.inbound(w.receive(m, groupCopy(writer, id, date, "", "pass (p=REJECT sp=REJECT dis=NONE)", "Do you ship to Bonn?"))); st != "processed" {
+		t.Fatalf("group copy: %s %s", st, reason)
+	}
+	var email, name string
+	if err := w.d.DB.Pool.QueryRow(w.ctx, `SELECT c.email, c.name FROM tickets t JOIN contacts c ON c.id = t.contact_id WHERE t.workspace_id = $1`, w.wid).Scan(&email, &name); err != nil {
+		t.Fatal(err)
+	}
+	if email != writer || name != "Bode Writer (BSH)" {
+		t.Fatalf("customer is %q %q, want the writer", email, name)
+	}
+	direct := func(date, body string) string {
+		return "From: Bode Writer <" + writer + ">\r\nTo: info@acme.test\r\nDate: " + date + "\r\nSubject: Question\r\nMessage-ID: " + id + "\r\n\r\n" + body + "\r\n"
+	}
+	if st, reason := w.inbound(w.receive(m, direct(date, "Do you ship to Bonn?"))); st != "ignored" || reason != "duplicate" {
+		t.Fatalf("the copy sent straight to the mailbox: %s %s", st, reason)
+	}
+	// Another message under the same Message-ID is never taken for the first.
+	if st, reason := w.inbound(w.receive(m, direct("Thu, 31 Dec 2026 11:30:00 +0100", "And to Cologne?"))); st != "processed" {
+		t.Fatalf("another message with the same Message-ID: %s %s", st, reason)
+	}
+	if n := w.count(`SELECT count(*) FROM messages WHERE workspace_id = $1 AND direction = 'inbound'`, w.wid); n != 2 {
+		t.Fatalf("messages: %d, want 2", n)
+	}
+}
+
+// A sender who uses one Message-ID for every message they send loses none of them.
+func TestReusedMessageIDKeepsEveryMessage(t *testing.T) {
+	w := newWorld(t)
+	m := w.mailbox(InboundForwarding, OutboundSystem, nil)
+	writer, id := customer(), "<same"+crypto.RandomString(8)+"@customer.test>"
+	for _, body := range []string{"Order 1 is late", "Order 2 is late", "Order 3 is late"} {
+		raw := "From: " + writer + "\r\nTo: " + m.Email + "\r\nDate: Thu, 31 Dec 2026 10:00:00 +0100\r\nSubject: Orders\r\nMessage-ID: " + id + "\r\n\r\n" + body + "\r\n"
+		if st, reason := w.inbound(w.receive(m, raw)); st != "processed" {
+			t.Fatalf("%q: %s %s", body, st, reason)
+		}
+	}
+}
+
+// The group's own headers name the writer: one the mail arrived with names nobody, and
+// neither does the group for mail that failed DMARC there.
+func TestGoogleGroupNamesOnlyAProvenWriter(t *testing.T) {
+	w := newWorld(t)
+	m := w.mailbox(InboundForwarding, OutboundSystem, func(m *mailboxRow, _ *credentials) {
+		m.Aliases = []string{"info@acme.test"}
+	})
+	const date = "Thu, 31 Dec 2026 10:00:00 +0100"
+	victim := customer()
+	w.receive(m, groupCopy(customer(), "<g1"+crypto.RandomString(8)+"@customer.test>", date, "X-Original-Sender: "+victim+"\r\n", "pass (p=REJECT)", "hello"))
+	w.receive(m, groupCopy(victim, "<g2"+crypto.RandomString(8)+"@customer.test>", date, "", "fail (p=QUARANTINE dis=QUARANTINE)", "hello"))
+	if n := w.count(`SELECT count(*) FROM messages WHERE workspace_id = $1 AND from_email = $2`, w.wid, victim); n != 0 {
+		t.Fatalf("the victim is named on %d messages", n)
 	}
 }

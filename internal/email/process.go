@@ -160,9 +160,10 @@ func (s *service) processInbound(ctx context.Context, wid, inboundID uuid.UUID) 
 	sender, senderName := pm.sender()
 	// A copy one of the mailbox's own groups passed on under its name, whose mail passed
 	// sender authentication, is the writer's mail: only the group can name the writer.
+	grouped := false
 	if verdict == authPass {
 		if a, n := groupSender(pm, self, own); a != "" {
-			sender, senderName = a, n
+			sender, senderName, grouped = a, n, true
 		}
 	}
 	if !validAddress(sender) {
@@ -242,9 +243,7 @@ func (s *service) processInbound(ctx context.Context, wid, inboundID uuid.UUID) 
 		return err
 	}
 	if !dup && taken {
-		// The same message from the same writer, by another route: a group's copy under
-		// its own name and the copy sent straight to the mailbox differ only in From.
-		if dup, err = s.sameWriter(ctx, wid, pm.MessageID, sender); err != nil {
+		if dup, err = s.groupTwin(ctx, wid, pm, sender, grouped, self, own); err != nil {
 			return err
 		}
 	}
@@ -464,12 +463,36 @@ func (s *service) processInbound(ctx context.Context, wid, inboundID uuid.UUID) 
 	return nil
 }
 
-// sameWriter reports an inbound message with Message-ID msgID from sender.
-func (s *service) sameWriter(ctx context.Context, wid uuid.UUID, msgID, sender string) (bool, error) {
-	var ok bool
-	err := s.d.DB.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM messages WHERE workspace_id = $1 AND email_message_id = $2
-		AND direction = 'inbound' AND lower(from_email) = lower($3))`, wid, msgID, sender).Scan(&ok)
-	return ok, err
+// groupTwin reports that pm was already taken in from sender by the other route: once
+// passed on by the mailbox's group and once sent straight to the mailbox. The group
+// rewrites From and may add a footer, so the two are told to be one message by their
+// Message-ID, writer and Date. Two copies that came the same way are compared by their
+// content alone (seenBefore): a sender may use one Message-ID for different messages.
+func (s *service) groupTwin(ctx context.Context, wid uuid.UUID, pm *parsedMail, sender string, grouped bool, self, own []string) (bool, error) {
+	var key string
+	err := s.d.DB.Pool.QueryRow(ctx, `SELECT ie.raw_storage_key FROM messages ms
+		JOIN inbound_emails ie ON ie.id = ms.inbound_email_id AND ie.workspace_id = ms.workspace_id
+		WHERE ms.workspace_id = $1 AND ms.email_message_id = $2 AND ms.direction = 'inbound' AND lower(ms.from_email) = lower($3)
+			AND ie.raw_storage_key <> ''`, wid, pm.MessageID, sender).Scan(&key)
+	if db.IsNotFound(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	raw, err := s.readObject(ctx, key, maxRawBytes)
+	if errors.Is(err, storage.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	first, err := parseMail(raw)
+	if err != nil {
+		return false, nil
+	}
+	writer, _ := groupSender(first, self, own)
+	return (writer != "") != grouped && pm.header("Date") != "" && pm.header("Date") == first.header("Date"), nil
 }
 
 // seenBefore reports whether an inbound message was already taken in: the same message
