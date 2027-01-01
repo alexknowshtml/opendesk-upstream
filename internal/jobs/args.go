@@ -93,6 +93,18 @@ type SentCopyArgs struct {
 
 func (SentCopyArgs) Kind() string { return "email.sent_copy" }
 
+// ResendMessageIDArgs asks Resend for the Message-ID of a reply its API sent (Resend assigns
+// its own) and records it on the message, so an answer that names only that id joins the
+// ticket. Owner: email.
+type ResendMessageIDArgs struct {
+	WorkspaceID uuid.UUID `json:"workspace_id"`
+	MessageID   uuid.UUID `json:"message_id"`
+	MailboxID   uuid.UUID `json:"mailbox_id"`
+	ResendID    string    `json:"resend_id"`
+}
+
+func (ResendMessageIDArgs) Kind() string { return "email.resend_message_id" }
+
 // MailboxHistoryArgs runs a mailbox's import of older email for a while, or its undo
 // (contracts/api.md "Older email"). Owner: email.
 type MailboxHistoryArgs struct {

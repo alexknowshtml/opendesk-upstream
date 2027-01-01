@@ -44,6 +44,8 @@ type outMessage struct {
 	once sendOnce
 	// sent is where deliver's message lives at the provider, when it can tell.
 	sent *providerRef
+	// resendID is the id Resend's API gave the email it took.
+	resendID string
 }
 
 // loopHeader carries the sending mailbox's loop token, on every message we send.

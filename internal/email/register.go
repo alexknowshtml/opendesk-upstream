@@ -35,6 +35,7 @@ func RegisterWorkers(d *deps.Deps, w *river.Workers) {
 	river.AddWorker(w, &processInboundWorker{s: s})
 	river.AddWorker(w, &sendMessageWorker{s: s})
 	river.AddWorker(w, &sendTicketEmailWorker{s: s})
+	river.AddWorker(w, &resendMessageIDWorker{s: s})
 	river.AddWorker(w, &chatFollowUpWorker{s: s})
 	river.AddWorker(w, &providerTidyWorker{s: s})
 	river.AddWorker(w, &mailboxHistoryWorker{s: s})

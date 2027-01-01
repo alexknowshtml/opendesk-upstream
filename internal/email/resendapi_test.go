@@ -35,7 +35,27 @@ type fakeResend struct {
 	mu     sync.Mutex
 	calls  []resendCall
 	taken  map[string]string // idempotency key: the message
+	ids    map[string]string // idempotency key: the id Resend gave the email
 	answer func(rw http.ResponseWriter) (took bool)
+	// msgIDs is the Message-ID of each email by its id, for GET /emails/{id}; gets counts
+	// those requests, and getAnswer, when set, answers them instead.
+	msgIDs    map[string]string
+	gets      []resendCall
+	getAnswer func(rw http.ResponseWriter)
+}
+
+// sesID sets the Message-ID Resend reports for email id.
+func (f *fakeResend) sesID(id, msgID string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.msgIDs[id] = msgID
+}
+
+// onGet sets how lookups are answered.
+func (f *fakeResend) onGet(answer func(http.ResponseWriter)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.getAnswer = answer
 }
 
 // next sets how the next request is answered.
@@ -54,10 +74,24 @@ func (f *fakeResend) got() ([]resendCall, int) {
 
 func newFakeResend(t *testing.T) *fakeResend {
 	t.Helper()
-	f := &fakeResend{taken: map[string]string{}}
+	f := &fakeResend{taken: map[string]string{}, ids: map[string]string{}, msgIDs: map[string]string{}}
 	f.Server = httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		if id, ok := strings.CutPrefix(r.URL.Path, "/emails/"); ok && r.Method == http.MethodGet {
+			f.gets = append(f.gets, resendCall{auth: r.Header.Get("Authorization")})
+			if f.getAnswer != nil {
+				f.getAnswer(rw)
+				return
+			}
+			msgID, known := f.msgIDs[id]
+			if !known {
+				rw.WriteHeader(http.StatusNotFound)
+				return
+			}
+			_ = json.NewEncoder(rw).Encode(map[string]any{"object": "email", "id": id, "message_id": msgID})
+			return
+		}
 		if r.Method != http.MethodPost || r.URL.Path != "/emails" {
 			t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
 		}
@@ -80,7 +114,10 @@ func newFakeResend(t *testing.T) *fakeResend {
 			return
 		}
 		f.taken[c.idem] = string(raw)
-		_, _ = rw.Write([]byte(`{"id":"re_123"}`))
+		if f.ids[c.idem] == "" {
+			f.ids[c.idem] = "re_" + strconv.Itoa(len(f.ids)+1)
+		}
+		_, _ = rw.Write([]byte(`{"id":"` + f.ids[c.idem] + `"}`))
 	}))
 	t.Cleanup(f.Close)
 	return f
@@ -232,8 +269,8 @@ func TestResendLostAnswerSendsOnce(t *testing.T) {
 	if got := w.message(mid); got.Delivery != "sent" || got.DelivError != "" {
 		t.Fatalf("delivery %q %q", got.Delivery, got.DelivError)
 	}
-	if n := w.count(`SELECT count(*) FROM messages WHERE id = $1 AND delivery_meta = '{}'`, mid); n != 1 {
-		t.Fatal("a confirmed message keeps the note of a try")
+	if n := w.count(`SELECT count(*) FROM messages WHERE id = $1 AND delivery_meta = '{"resend_id": "re_1"}'`, mid); n != 1 {
+		t.Fatal("a confirmed message keeps the note of a try, or not the id Resend gave it")
 	}
 	if _, taken := srv.got(); taken != 1 {
 		t.Fatalf("Resend took %d emails", taken)

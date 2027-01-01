@@ -87,7 +87,7 @@ A reply's [template variables](/guides/email-templates/variables/), such as `{{ 
 
 `to` picks who an email reply goes to, sent as written (at most 20 addresses). Left out, it goes to the customer's reply address: their address, or the `reply_address` of their latest email. The ticket's contact does not change.
 
-`status` sets the ticket status in the same step. A reply on an email ticket is queued for delivery through the mailbox; watch `delivery_status` change from `pending` to `sent` (or `failed` or `bounced`) through the `message.updated` event. An email the sending service did not confirm is `sent` with `delivery_meta.unconfirmed: true` and the reason in `delivery_error`: it may have gone out, so check with the service before you send it again.
+`status` sets the ticket status in the same step. A reply on an email ticket is queued for delivery through the mailbox; watch `delivery_status` change from `pending` to `sent` (or `failed` or `bounced`) through the `message.updated` event. An email the sending service did not confirm is `sent` with `delivery_meta.unconfirmed: true` and the reason in `delivery_error`: it may have gone out, so check with the service before you send it again. A reply sent through Resend's API carries the id Resend gave it as `delivery_meta.resend_id`, to look it up in Resend.
 
 A reply on a phone or API ticket is recorded on the ticket and not emailed (`delivery_status: "none"`), unless it names `mailbox_id`: then it is emailed to the contact from that address, which becomes the ticket's reply address. When the contact has no email address, it is still only recorded. The first message of `POST /v1/tickets` and an automation's **Send reply** on such a ticket are recorded only.
 
