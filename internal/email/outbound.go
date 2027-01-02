@@ -167,18 +167,23 @@ func (s *service) sendingMailbox(ctx context.Context, wid uuid.UUID, t *ticketIn
 }
 
 // threadHeaders returns In-Reply-To and References for a reply on the ticket: the
-// latest inbound message, or else the latest message we sent.
+// latest inbound message, or else the latest message we sent. References is the parent's
+// References, or its In-Reply-To when it has none and names one message (RFC 5322
+// 3.6.4), then the parent's own Message-ID.
 func threadHeaders(ctx context.Context, q db.Querier, wid, ticketID uuid.UUID, exclude uuid.UUID) (string, []string, error) {
-	var id string
+	var id, parent string
 	var refs []string
-	err := q.QueryRow(ctx, `SELECT email_message_id, "references" FROM messages
+	err := q.QueryRow(ctx, `SELECT email_message_id, "references", in_reply_to FROM messages
 		WHERE workspace_id = $1 AND ticket_id = $2 AND id <> $3 AND kind = 'reply' AND email_message_id IS NOT NULL
-		ORDER BY (direction = 'inbound') DESC, created_at DESC LIMIT 1`, wid, ticketID, exclude).Scan(&id, &refs)
+		ORDER BY (direction = 'inbound') DESC, created_at DESC LIMIT 1`, wid, ticketID, exclude).Scan(&id, &refs, &parent)
 	if db.IsNotFound(err) {
 		return "", nil, nil
 	}
 	if err != nil {
 		return "", nil, err
+	}
+	if f := strings.Fields(parent); len(refs) == 0 && len(f) == 1 && f[0] != id {
+		refs = f
 	}
 	refs = append(refs, id)
 	if len(refs) > 20 {
