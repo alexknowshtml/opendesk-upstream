@@ -149,9 +149,10 @@ func (s *service) sendResend(ctx context.Context, m *mailboxRow, key string, out
 	if earlier && time.Since(since) > resendKeyLife {
 		return permanent(domain.Unconfirmed)
 	}
-	outcome, err := s.postResend(ctx, key, out.once.key, body)
+	outcome, id, err := s.postResend(ctx, key, out.once.key, body)
 	switch {
 	case outcome == resendAccepted:
+		out.resendID = id
 		return nil
 	case outcome == resendRefused && !earlier:
 		if cerr := s.clearResend(ctx, m.WorkspaceID, out.once); cerr != nil {
@@ -166,12 +167,12 @@ func (s *service) sendResend(ctx context.Context, m *mailboxRow, key string, out
 
 // postResend makes one request and reads its answer. The message goes to Resend's own
 // address only: a redirect is not followed.
-func (s *service) postResend(ctx context.Context, apiKey, idempotencyKey string, body []byte) (resendOutcome, error) {
+func (s *service) postResend(ctx context.Context, apiKey, idempotencyKey string, body []byte) (resendOutcome, string, error) {
 	connected := false
 	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: func(httptrace.GotConnInfo) { connected = true }})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.resendBase+"/emails", bytes.NewReader(body))
 	if err != nil {
-		return resendRefused, permanent("The message could not be sent.")
+		return resendRefused, "", permanent("The message could not be sent.")
 	}
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 	req.Header.Set("Content-Type", "application/json")
@@ -183,9 +184,9 @@ func (s *service) postResend(ctx context.Context, apiKey, idempotencyKey string,
 	resp, err := client.Do(req)
 	if err != nil {
 		if !connected {
-			return resendRefused, transient("Resend could not be reached.")
+			return resendRefused, "", transient("Resend could not be reached.")
 		}
-		return resendUnclear, transient("Resend did not answer.")
+		return resendUnclear, "", transient("Resend did not answer.")
 	}
 	defer resp.Body.Close()
 	var ans struct {
@@ -197,20 +198,21 @@ func (s *service) postResend(ctx context.Context, apiKey, idempotencyKey string,
 	said := truncate(headerSafe(ans.Message), 300)
 	switch code := resp.StatusCode; {
 	case code >= 200 && code < 300:
-		s.log.Info("sent through Resend API", "resend_id", truncate(headerSafe(ans.ID), 100))
-		return resendAccepted, nil
+		id := resendEmailID(ans.ID)
+		s.log.Info("sent through Resend API", "resend_id", id)
+		return resendAccepted, id, nil
 	case code >= 300 && code < 400:
-		return resendRefused, transient("Resend answered with a redirect, which is not followed.")
+		return resendRefused, "", transient("Resend answered with a redirect, which is not followed.")
 	case code == http.StatusConflict && ans.Name == "invalid_idempotent_request":
 		// Resend had this email from an earlier try, before something in it changed (a newer
 		// message to thread with, an edited signature).
-		return resendUnclear, permanent(domain.Unconfirmed)
+		return resendUnclear, "", permanent(domain.Unconfirmed)
 	case code == http.StatusConflict || code == http.StatusRequestTimeout || code >= 500:
-		return resendUnclear, transient("Resend did not confirm the message: " + said)
+		return resendUnclear, "", transient("Resend did not confirm the message: " + said)
 	case code == http.StatusTooManyRequests:
-		return resendRefused, transient("Resend is busy: " + said)
+		return resendRefused, "", transient("Resend is busy: " + said)
 	default:
-		return resendRefused, permanent("Resend refused the message: " + said)
+		return resendRefused, "", permanent("Resend refused the message: " + said)
 	}
 }
 

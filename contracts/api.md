@@ -146,7 +146,7 @@ type Message = {
   body_html: string; body_text: string; has_quoted: boolean /* an original to open: an inbound email's full text, or the copy of an email we sent as it went out */; subject: string;
   from_email: string; from_name: string; to: string[]; cc: string[]; bcc: string[];
   attachments: Attachment[]; delivery_status: "none" | "pending" | "sent" | "failed" | "bounced"; delivery_error: string;
-  delivery_meta?: Record<string, unknown>; // what the provider reported (contracts/whatsapp.md "Delivery receipts and send outcomes"): a WhatsApp message carries provider_status ("sent" | "delivered" | "read" | "failed"), provider_error, provider_error_code (a number) and the approved template it went out with under whatsapp_template; delivery_status stays "sent" once delivered or read. An email leaves it out, except one through Resend's API ("Sending through Resend's API"): resend {tried_at} while Resend has not confirmed it, and unconfirmed: true once it is recorded as sent without that. Every other channel leaves it out
+  delivery_meta?: Record<string, unknown>; // what the provider reported (contracts/whatsapp.md "Delivery receipts and send outcomes"): a WhatsApp message carries provider_status ("sent" | "delivered" | "read" | "failed"), provider_error, provider_error_code (a number) and the approved template it went out with under whatsapp_template; delivery_status stays "sent" once delivered or read. An email leaves it out, except one through Resend's API ("Sending through Resend's API"): resend {tried_at} while Resend has not confirmed it, unconfirmed: true once it is recorded as sent without that, and resend_id, the id Resend gave the email, once Resend took it. Every other channel leaves it out
   ai: boolean; // a reply from the widget AI agent (contracts/agent.md)
   ai_action: AIAction | null; // an action the agent asks the visitor to confirm (contracts/agent.md "Visitor actions"); public
   ai_rating: "up" | "down" | null; // the visitor's rating of an agent reply (contracts/agent.md "Ratings")
@@ -2119,7 +2119,7 @@ at (`mailbox_id`).
   still received (without that id for threading).
 - **Sending through Resend's API.** With `MAILBOX_RESEND_API` on (default off), a mailbox with
   `outbound_kind: "smtp"` and the server `smtp.resend.com` sends through Resend's HTTP API, with its
-  SMTP password as the API key. The `Message-ID` is Resend's. Redirects are not followed. Every try
+  SMTP password as the API key. The `Message-ID` is Resend's. Redirects are not followed, for sends and lookups. Every try
   for one email carries one idempotency key, and before the first, `delivery_meta.resend.tried_at` is
   set. A refusal that took nothing (4xx, `429`, no connection) clears it, and is `failed` like any
   other (`429` and no connection only once the attempts are used). While Resend may have the email
@@ -2129,6 +2129,13 @@ at (`mailbox_id`).
   is `sent` with `delivery_meta.unconfirmed: true` and a `delivery_error` that says it may have been
   sent; it is never `failed`, the app shows **Not confirmed**, and the people a failed reply would tell get
   `reply_not_delivered` with `unconfirmed: true`; the ticket keeps its status.
+  A reply Resend took keeps the id Resend gave it (`delivery_meta.resend_id`, also
+  `messages.provider_message_id`). About 20 seconds later a job reads the email back
+  (`GET /emails/{id}`, the same key) for the `Message-ID` it went out with (Amazon SES's) and stores
+  it as the reply's Message-ID, so an answer that cites only that id joins the ticket. It tries again
+  while Resend has none yet, six tries over about a quarter of an hour, and stops when the key may only send
+  (`401 restricted_api_key`): the reply then keeps the id opendesk wrote. A first reply keeps
+  `[#n]` in the subject either way, since the id is not known when it is sent.
   Deleting such a waiting reply records the same. An email no message stores (an auto-reply, a
   survey) uses its job's key and is not tried again 23 hours after its first failed attempt.
 - **Automatic replies.** Mail that is automatic, bulk or list mail (not the mailbox's own group),
